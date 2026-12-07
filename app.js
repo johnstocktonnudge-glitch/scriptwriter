@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver7';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver8';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
@@ -421,17 +421,13 @@ function doEnter(i, s, en) {
   focusBlock(i + 1, 0);
   renumber(); updatePages(); scheduleSave(); commit();
 }
-/* Who speaks next: the person who spoke before the current speaker, in this scene */
+/* Who speaks next: the person who spoke before the current speaker
+   (in this scene if there is one, otherwise the last other person to speak before it) */
 function nextSpeaker(i) {
   let k = i, cur = '';
-  for (; k >= 0; k--) {
-    const c = P.blocks[k];
-    if (c.t === 'scene' && c.x.trim()) return '';
-    if (c.t === 'char' && c.x.trim()) { cur = baseName(c.x); break; }
-  }
+  for (; k >= 0; k--) { const c = P.blocks[k]; if (c.t === 'char' && c.x.trim()) { cur = baseName(c.x); break; } }
   for (k--; k >= 0; k--) {
     const c = P.blocks[k];
-    if (c.t === 'scene' && c.x.trim()) return '';
     if (c.t === 'char' && c.x.trim() && baseName(c.x) !== cur) return baseName(c.x);
   }
   return '';
