@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver9';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver10';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
@@ -47,7 +47,7 @@ function saveNow() {
   clearTimeout(saveTimer);
   if (!P) return;
   P.updated = Date.now();
-  if (!ls.set(PK(P.id), JSON.stringify(P))) { toast('Could not save - this device is full. Use Save to file now.', 5000); return; }
+  if (!ls.set(PK(P.id), JSON.stringify(P))) { toast('Could not save - this device is full. Use File > Save a copy as a file now.', 5000); return; }
   const e = index.list.find(x => x.id === P.id);
   if (e) { e.name = P.name; e.updated = P.updated; }
   index.current = P.id; saveIndex();
@@ -66,6 +66,7 @@ function openProject(id, focusEnd) {
   P = p; index.current = id; saveIndex();
   undoStack = []; redoStack = []; base = JSON.stringify(P.blocks);
   $('pjname').textContent = P.name;
+  $('home').hidden = true;
   render();
   focusBlock(focusEnd ? P.blocks.length - 1 : 0, focusEnd ? 'end' : 0, true);
   return true;
@@ -677,7 +678,7 @@ $('scroller').addEventListener('click', e => {
 });
 
 /* ---------- top bar ---------- */
-function closeSheets() { $('menu').hidden = true; $('scenes').hidden = true; }
+function closeSheets() { $('menu').hidden = true; $('scenes').hidden = true; $('filemenu').hidden = true; }
 $('more').onclick = () => { const h = $('menu').hidden; closeSheets(); $('menu').hidden = !h; $('update-msg').textContent = ''; };
 /* ---------- Scenes: a list of cells; tap to jump, drag the hand to move a whole scene ---------- */
 function sceneChunks() {                // [{start, end}] - a scene runs from its heading to the next heading
@@ -759,9 +760,9 @@ $('redo').addEventListener('pointerdown', e => e.preventDefault());
 $('undo').onclick = undo;
 $('redo').onclick = redo;
 $('pdf').onclick = () => { closeSheets(); makePdf(); };
-$('pjname').onclick = renameCurrent;
+$('filebtn').onclick = () => { const h = $('filemenu').hidden; closeSheets(); $('filemenu').hidden = !h; };
 document.addEventListener('pointerdown', e => {
-  if (!e.target.closest('.sheet') && !e.target.closest('#more') && !e.target.closest('#scenesbtn')) closeSheets();
+  if (!e.target.closest('.sheet') && !e.target.closest('#more') && !e.target.closest('#scenesbtn') && !e.target.closest('#filebtn')) closeSheets();
 });
 
 /* ---------- pop-up panel ---------- */
@@ -799,38 +800,52 @@ function renameCurrent() {
 }
 function newScript() {
   closeSheets();
-  promptName('New script', 'Untitled script', v => { saveNow(); const p = makeProject(v); saveIndex(); openProject(p.id); });
+  promptName('New script', 'Untitled script', v => { if (P) saveNow(); const p = makeProject(v); saveIndex(); openProject(p.id); });
 }
-function showScripts() {
-  closeSheets(); saveNow();
+/* ---------- start screen: shown when no script is open ---------- */
+function closeScript() {                 // Save and close
+  if (!P) return;
+  saveNow();
+  P = null; els = []; page.textContent = ''; cur = 0;
+  index.current = null; saveIndex();
+  closeSheets(); $('suggest').hidden = true;
+  showHome();
+}
+function showHome() {
   const rows = index.list.slice().sort((a, b) => b.updated - a.updated).map(e =>
-    '<div class="pjrow' + (P && e.id === P.id ? ' cur' : '') + '"><button class="open" data-id="' + e.id + '">' + esc(e.name) +
-    '<small>' + new Date(e.updated).toLocaleString() + '</small></button>' +
+    '<div class="pjrow"><button class="open" data-id="' + e.id + '">' + esc(e.name) +
+    '<small>' + new Date(e.updated).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + '</small></button>' +
     '<button class="pill" data-ren="' + e.id + '">Rename</button><button class="pill danger" data-del="' + e.id + '">Delete</button></div>').join('');
-  panel('<h3>Scripts on this device</h3>' + (rows || '<p>None yet.</p>'),
-    [{ label: 'New script', cls: '', fn: () => { setTimeout(newScript, 0); } }, { label: 'Close' }]);
-  const body = $('panel-body');
-  body.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { $('panel').hidden = true; openProject(b.dataset.id); });
-  body.querySelectorAll('[data-ren]').forEach(b => b.onclick = () => {
+  const box = $('home-list');
+  box.innerHTML = rows || '<p style="color:#999">None yet. Start a new script or open a file.</p>';
+  box.querySelectorAll('[data-id]').forEach(b => b.onclick = () => openProject(b.dataset.id, true));
+  box.querySelectorAll('[data-ren]').forEach(b => b.onclick = () => {
     const e = index.list.find(x => x.id === b.dataset.ren);
     promptName('Rename script', e.name, v => {
-      if (P && P.id === e.id) { P.name = v; $('pjname').textContent = v; saveNow(); }
-      else { const p = ls.json(PK(e.id), null); if (p) { p.name = v; ls.set(PK(e.id), JSON.stringify(p)); } e.name = v; saveIndex(); }
-      setTimeout(showScripts, 0);
+      const p = ls.json(PK(e.id), null); if (p) { p.name = v; ls.set(PK(e.id), JSON.stringify(p)); }
+      e.name = v; saveIndex(); showHome();
     });
   });
-  body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
     const e = index.list.find(x => x.id === b.dataset.del);
-    ask('Delete "' + esc(e.name) + '" from this device? This cannot be undone. Save it to a file first if you might want it.', 'Delete', () => {
+    ask('Delete "' + esc(e.name) + '" from this device? This cannot be undone. Open it and save a copy as a file first if you might want it.', 'Delete', () => {
       ls.del(PK(e.id));
       index.list = index.list.filter(x => x.id !== e.id); saveIndex();
-      if (P && P.id === e.id) { P = null; startup(); }
-      setTimeout(showScripts, 0);
+      showHome();
     });
   });
+  $('home-ver').textContent = APP_NAME + ' ' + APP_VER;
+  $('home').hidden = false;
 }
-$('m-projects').onclick = showScripts;
-$('m-new').onclick = newScript;
+function openAFile() { closeSheets(); $('filein').value = ''; $('filein').click(); }
+$('f-save').onclick = () => { saveNow(); closeSheets(); toast('Saved on this device'); };
+$('f-close').onclick = closeScript;
+$('f-open').onclick = closeScript;
+$('f-new').onclick = newScript;
+$('f-openfile').onclick = openAFile;
+$('f-rename').onclick = () => { closeSheets(); renameCurrent(); };
+$('h-new').onclick = newScript;
+$('h-openfile').onclick = openAFile;
 
 $('m-title').onclick = () => {
   closeSheets();
@@ -927,6 +942,125 @@ function parseFountain(text) {
   }
   return { meta, blocks };
 }
+/* ---------- reading a screenplay PDF ----------
+   A PDF only has text placed on a page. Screenplays use standard indents, so each line's type is worked out
+   from how far in it starts, measured from the scene headings: action 0in, dialogue 1in, (parenthetical) 1.6in,
+   CHARACTER 2.2in, TRANSITION far right. Margin numbers, page numbers, (MORE) and CONTINUED are dropped. */
+function loadPdfLib() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return new Promise((res, rej) => {
+    const sc = document.createElement('script'); sc.src = 'pdf.js';
+    sc.onload = () => res(window.pdfjsLib); sc.onerror = () => rej(new Error('load'));
+    document.head.appendChild(sc);
+  });
+}
+const PDF_SLUG = /^(INT|EXT|EST|INT\.?\/EXT|EXT\.?\/INT|I\/E)[.\s]/i;
+async function parsePDF(buf) {
+  const lib = await loadPdfLib();
+  lib.GlobalWorkerOptions.workerSrc = 'pdf.worker.js';
+  const pdf = await lib.getDocument({ data: buf }).promise;
+  const pages = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const tc = await (await pdf.getPage(p)).getTextContent(), rows = [];
+    tc.items.forEach(it => {
+      if (!it.str) return;
+      const y = it.transform[5];
+      let row = rows.find(r => Math.abs(r.y - y) < 3);
+      if (!row) { row = { y, parts: [] }; rows.push(row); }
+      row.parts.push({ x: it.transform[4], w: it.width || 0, s: it.str });
+    });
+    rows.sort((a, b) => b.y - a.y);
+    rows.forEach(r => {
+      r.parts.sort((a, b) => a.x - b.x);
+      // join pieces into words, keeping each word's position
+      const words = [];
+      r.parts.forEach(pt => {
+        const last = words[words.length - 1];
+        if (last && !pt.s.trim()) { last.gap = true; return; }
+        if (last && !last.gap && pt.x - (last.x + last.w) < 1.5) { last.s += pt.s; last.w = pt.x + pt.w - last.x; }
+        else words.push({ x: pt.x, w: pt.w, s: pt.s, gap: false });
+      });
+      r.words = words.filter(w => w.s.trim());
+    });
+    pages.push(rows.filter(r => r.words.length));
+  }
+  const isNum = s => /^\d+[A-Z]?\.?\*?$/.test(s.trim());
+  const txt = ws => ws.map(w => w.s.trim()).join(' ').replace(/\s+/g, ' ').trim();
+  // where action and scene headings start
+  const slugX = [];
+  pages.forEach(rows => rows.forEach(r => {
+    const ws = r.words.slice(); while (ws.length > 1 && isNum(ws[0].s)) ws.shift();
+    if (PDF_SLUG.test(txt(ws))) slugX.push(ws[0].x);
+  }));
+  let ax;
+  if (slugX.length) ax = slugX.sort((a, b) => a - b)[Math.floor(slugX.length / 2)];
+  else {
+    const count = {};
+    pages.forEach(rows => rows.forEach(r => { const k = Math.round(r.words[0].x / 4) * 4; count[k] = (count[k] || 0) + 1; }));
+    ax = Math.min(...Object.keys(count).filter(k => count[k] >= 3).map(Number));
+    if (!isFinite(ax)) ax = 108;
+  }
+  const IN = 72;
+  // title page: a first page with no scene heading and no speech
+  let meta = {}, start = 0;
+  if (pages.length > 1 && !pages[0].some(r => PDF_SLUG.test(txt(r.words.filter(w => !isNum(w.s)))))) {
+    const lines = pages[0].map(r => txt(r.words));
+    meta.title = lines[0] || '';
+    const by = lines.findIndex(l => /^(written\s+)?by$/i.test(l));
+    if (by >= 0 && lines[by + 1]) meta.author = lines[by + 1];
+    start = 1;
+  }
+  const blocks = [];
+  let contSpeech = false;
+  for (let p = start; p < pages.length; p++) {
+    const rows = pages[p];
+    const gaps = []; for (let k = 1; k < rows.length; k++) gaps.push(rows[k - 1].y - rows[k].y);
+    gaps.sort((a, b) => a - b);
+    const base = gaps.length ? gaps[Math.floor(gaps.length * 0.3)] : 12;
+    let prevY = null, firstOnPage = true;
+    rows.forEach(r => {
+      let ws = r.words.slice();
+      // margin numbers: left of the text, or far right
+      while (ws.length > 1 && isNum(ws[0].s) && ws[0].x < ax - 8) ws.shift();
+      while (ws.length > 1 && isNum(ws[ws.length - 1].s) && ws[ws.length - 1].x > ax + 4.6 * IN) ws.pop();
+      while (ws.length > 1 && /^\*+$/.test(ws[ws.length - 1].s.trim())) ws.pop();
+      let t = txt(ws);
+      if (!t || isNum(t) && ws[0].x < ax - 8) return;
+      if (/^\d+\.?$/.test(t) || /^\(?CONTINUED:?\)?(\s*\(\d+\))?$/i.test(t) || /^\(MORE\)$/i.test(t)) return;
+      if (/^Page\s*\d+\.?$/i.test(t) || (/ · /.test(t) && /\bPage\s*\d+$/i.test(t))) return;
+      if (/ · .*\d{1,2}\/\d{1,2}\/\d{2,4}/.test(t)) return;          // ScriptWriter page header
+      const d = (ws[0].x - ax) / IN, right = ws[ws.length - 1].x + ws[ws.length - 1].w;
+      const upper = t === t.toUpperCase() && /[A-Z]/.test(t);
+      let type;
+      if (d < 0.5 && PDF_SLUG.test(t.replace(/^\d+[A-Z]?\.?\s+/, ''))) { type = 'scene'; t = t.replace(/^\d+[A-Z]?\.?\s+/, '').replace(/\s+\d+[A-Z]?\.?$/, ''); }
+      else if (upper && (d > 3.4 || (d > 2.6 && right > ax + 5.4 * IN)) && /(:|\.)$/.test(t)) type = 'trans';
+      else if (d < 0.5) type = 'action';
+      else if (d < 1.35 && !/^\(/.test(t)) type = 'dial';
+      else if (d < 2.0 || /^\(/.test(t)) type = 'paren';
+      else if (upper) type = 'char';
+      else type = 'dial';
+      const gapBefore = prevY !== null && prevY - r.y > base * 1.5;
+      prevY = r.y;
+      const last = blocks[blocks.length - 1];
+      // a speech carried over to a new page: "NAME (CONT'D)" is dropped and the speech continues
+      if (type === 'char' && firstOnPage) {
+        const m = t.match(/^(.*?)\s*\(CONT['’]?D\)$/i);
+        if (m && last && (last.t === 'dial' || last.t === 'paren')) {
+          let k = blocks.length - 1; while (k >= 0 && blocks[k].t !== 'char') k--;
+          if (k >= 0 && baseName(blocks[k].x) === baseName(m[1])) { contSpeech = true; firstOnPage = false; return; }
+        }
+      }
+      firstOnPage = false;
+      if (contSpeech && (type === 'dial' || type === 'paren')) { contSpeech = false; if (last.t === type) { last.x += ' ' + t; return; } }
+      contSpeech = false;
+      if (last && last.t === type && !gapBefore && type !== 'char' && type !== 'scene' && type !== 'trans') { last.x += (type === 'action' ? '\n' : ' ') + t; return; }
+      blocks.push({ t: type, x: t });
+    });
+  }
+  // action lines wrapped by the page join back into sentences
+  blocks.forEach(b => { if (b.t === 'action') b.x = b.x.replace(/([^.!?:])\n(?=[a-z(])/g, '$1 ').replace(/\n/g, ' ').replace(/\s+/g, ' ').trim(); });
+  return { meta, blocks };
+}
 function parseFDX(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   if (doc.querySelector('parsererror')) throw new Error('bad fdx');
@@ -960,19 +1094,25 @@ function toFDX() {
   return '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>\n<FinalDraft DocumentType="Script" Template="No" Version="5">\n  <Content>\n' +
     paras.join('\n') + '\n  </Content>\n' + tp + '</FinalDraft>\n';
 }
-$('m-savefile').onclick = () => { closeSheets(); saveNow(); giveFile(fileName('.fountain'), toFountain(), 'text/plain'); };
-$('m-fdx').onclick = () => { closeSheets(); saveNow(); giveFile(fileName('.fdx'), toFDX(), 'application/xml'); };
-$('m-openfile').onclick = () => { closeSheets(); $('filein').value = ''; $('filein').click(); };
+$('f-savefile').onclick = () => { closeSheets(); saveNow(); giveFile(fileName('.fountain'), toFountain(), 'text/plain'); };
+$('f-fdx').onclick = () => { closeSheets(); saveNow(); giveFile(fileName('.fdx'), toFDX(), 'application/xml'); };
 $('filein').onchange = async () => {
   const f = $('filein').files[0]; if (!f) return;
-  const text = await f.text();
   let got;
-  try { got = /\.fdx$/i.test(f.name) || /<FinalDraft/.test(text.slice(0, 500)) ? parseFDX(text) : parseFountain(text); }
+  try {
+    if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+      toast('Reading the PDF...', 20000);
+      got = await parsePDF(new Uint8Array(await f.arrayBuffer()));
+    } else {
+      const text = await f.text();
+      got = /\.fdx$/i.test(f.name) || /<FinalDraft/.test(text.slice(0, 500)) ? parseFDX(text) : parseFountain(text);
+    }
+  }
   catch (e) { toast('Could not read that file.', 3000); return; }
-  if (!got.blocks.length) { toast('No script found in that file.', 3000); return; }
+  if (!got.blocks.length) { toast(/\.pdf$/i.test(f.name) ? 'No text found. A scanned PDF is only pictures, with no text to read.' : 'No script found in that file.', 4000); return; }
   const m = got.meta;
   const name = m.title || f.name.replace(/\.[^.]+$/, '');
-  saveNow();
+  if (P) saveNow();
   const p = makeProject(name, got.blocks, { title: m.title || '', author: m.author || m.authors || '', draft: m['draft date'] || '', contact: m.contact || '' });
   saveIndex(); openProject(p.id);
   toast('Opened as a new script: ' + name, 3000);
@@ -1052,9 +1192,15 @@ Numbers
 - They update by themselves as you write. You never renumber anything.
 - If the script changes after you loaded it into Lined Script, make a new PDF and load that.
 
+Files
+- Tap the script name at the top for the File menu: Save, Save and close, Open another script, New script, Open a file.
+- Save and close takes you to the start screen, with all the scripts on this device and big New script and Open a file buttons.
+- Open a file reads PDF scripts (Final Draft, ScriptWriter and most others), Final Draft .fdx and Fountain. It always opens as a new script; the file itself is not changed.
+- A PDF is read by where each line sits on the page, so check it after opening. A scanned PDF is only pictures and cannot be read.
+
 Saving
 - Everything saves on this device as you type.
-- Save to file makes a .fountain file (plain text screenplay) to back up or move to another device. Open from file reads .fountain, .txt and Final Draft .fdx.
+- Save a copy as a file makes a .fountain file (plain text screenplay, opens in most script apps) to back up or move to another device.
 - Export for Final Draft makes an .fdx file.
 - PDF opens the print window: choose Save as PDF, paper A4, margins Default, no headers and footers. The date and time are on every page.`;
 const TERMS = `ScriptWriter licence
@@ -1071,11 +1217,11 @@ Copyright (c) 2026 John Stockton (GitHub: johnstocktonnudge-glitch). All rights 
 
 5. Ownership. John Stockton owns ScriptWriter, its name, its icons and its design. This licence does not transfer ownership or any other right to you. You may not claim it as your own, remove the notices, or register or claim ownership of it or its name.
 
-6. No warranty. ScriptWriter is provided "as is", with no promise that it will work, be error free, or keep your data safe. You download and use ScriptWriter entirely at your own risk. To the fullest extent the law allows, the owner is not liable for any loss or damage of any kind from downloading, installing or using it, including damage to or problems with your phone, tablet, computer, other equipment or files, and lost scripts, data, time or money. Nothing here limits any liability that the law does not allow to be limited. Back up your work with Save to file.
+6. No warranty. ScriptWriter is provided "as is", with no promise that it will work, be error free, or keep your data safe. You download and use ScriptWriter entirely at your own risk. To the fullest extent the law allows, the owner is not liable for any loss or damage of any kind from downloading, installing or using it, including damage to or problems with your phone, tablet, computer, other equipment or files, and lost scripts, data, time or money. Nothing here limits any liability that the law does not allow to be limited. Back up your work with Save a copy as a file.
 
 7. Privacy. Your scripts stay on your own device. The app collects nothing. When online it loads its own files and checks for updates.
 
-8. Other people's code and data. The code in this app was written for it and has no outside libraries. The spelling word list (words.js) is made from the SCOWL en_GB Hunspell dictionary by Kevin Atkinson (wordlist.sourceforge.net, free licence, notices kept), put in order of use with FrequencyWords by Hermit Dave (OpenSubtitles 2018, CC BY-SA 4.0). That word list file stays under those terms; this licence covers ScriptWriter itself.
+8. Other people's code and data. The code in this app was written for it, apart from the PDF reader (pdf.js and pdf.worker.js), which is by Mozilla and keeps its own licence, Apache License 2.0, with its notices at the top of those files. The spelling word list (words.js) is made from the SCOWL en_GB Hunspell dictionary by Kevin Atkinson (wordlist.sourceforge.net, free licence, notices kept), put in order of use with FrequencyWords by Hermit Dave (OpenSubtitles 2018, CC BY-SA 4.0). That word list file stays under those terms; this licence covers ScriptWriter itself.
 
 9. Ending. If you break these terms, your permission to use ScriptWriter ends. This licence is governed by the law of England and Wales.`;
 $('m-how').onclick = () => { closeSheets(); panel('<h3>How to use</h3><pre>' + esc(HOW) + '</pre>'); };
@@ -1124,10 +1270,9 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 /* ---------- start ---------- */
 function startup() {
   index.list = index.list.filter(e => ls.get(PK(e.id)));
-  let id = index.current && index.list.find(e => e.id === index.current) ? index.current : (index.list[0] && index.list[0].id);
-  if (!id) { id = makeProject('Untitled script').id; }
   saveIndex();
-  openProject(id, true);
+  if (index.current && index.list.find(e => e.id === index.current)) openProject(index.current, true);
+  else showHome();
 }
 applySize();
 startup();

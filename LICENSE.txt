@@ -12,14 +12,13 @@ Copyright (c) 2026 John Stockton (GitHub: johnstocktonnudge-glitch). All rights 
 
 5. Ownership. John Stockton owns ScriptWriter, its name, its icons and its design. This licence does not transfer ownership or any other right to you. You may not claim it as your own, remove the notices, or register or claim ownership of it or its name.
 
-6. No warranty. ScriptWriter is provided "as is", with no promise that it will work, be error free, or keep your data safe. You download and use ScriptWriter entirely at your own risk. To the fullest extent the law allows, the owner is not liable for any loss or damage of any kind from downloading, installing or using it, including damage to or problems with your phone, tablet, computer, other equipment or files, and lost scripts, data, time or money. Nothing here limits any liability that the law does not allow to be limited. Back up your work with Save to file.
+6. No warranty. ScriptWriter is provided "as is", with no promise that it will work, be error free, or keep your data safe. You download and use ScriptWriter entirely at your own risk. To the fullest extent the law allows, the owner is not liable for any loss or damage of any kind from downloading, installing or using it, including damage to or problems with your phone, tablet, computer, other equipment or files, and lost scripts, data, time or money. Nothing here limits any liability that the law does not allow to be limited. Back up your work with Save a copy as a file.
 
 7. Privacy. Your scripts stay on your own device. The app collects nothing. When online it loads its own files and checks for updates.
 
-8. Other people's code and data. The code in this app was written for it and has no outside libraries. The spelling word list (words.js) is made from the SCOWL en_GB Hunspell dictionary by Kevin Atkinson (wordlist.sourceforge.net, free licence, notices kept), put in order of use with FrequencyWords by Hermit Dave (OpenSubtitles 2018, CC BY-SA 4.0). That word list file stays under those terms; this licence covers ScriptWriter itself.
+8. Other people's code and data. The code in this app was written for it, apart from the PDF reader (pdf.js and pdf.worker.js), which is by Mozilla and keeps its own licence, Apache License 2.0, with its notices at the top of those files. The spelling word list (words.js) is made from the SCOWL en_GB Hunspell dictionary by Kevin Atkinson (wordlist.sourceforge.net, free licence, notices kept), put in order of use with FrequencyWords by Hermit Dave (OpenSubtitles 2018, CC BY-SA 4.0). That word list file stays under those terms; this licence covers ScriptWriter itself.
 
 9. Ending. If you break these terms, your permission to use ScriptWriter ends. This licence is governed by the law of England and Wales.
-
 
 ---------------------------------------------------------------
 Notices for the spelling word list (words.js)

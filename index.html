@@ -18,7 +18,8 @@
 <!-- Top bar: often-used buttons big and on top, the rest in the ... menu -->
 <header id="top">
   <button id="scenesbtn" class="pill">Scenes</button>
-  <span id="pjname" class="grow"></span>
+  <button id="filebtn" class="pill file" aria-label="File: save, close, open"><span id="pjname"></span> <b>&#9662;</b></button>
+  <span class="grow"></span>
   <span id="pages"></span>
   <button id="undo" class="pill" aria-label="Undo">&#8630;</button>
   <button id="redo" class="pill" aria-label="Redo">&#8631;</button>
@@ -27,18 +28,40 @@
 </header>
 
 <div id="menu" class="sheet" hidden>
-  <button id="m-projects" class="pill">Scripts</button>
-  <button id="m-new" class="pill">New script</button>
   <button id="m-title" class="pill">Title page</button>
-  <button id="m-savefile" class="pill">Save to file (.fountain)</button>
-  <button id="m-openfile" class="pill">Open from file</button>
-  <button id="m-fdx" class="pill">Export for Final Draft (.fdx)</button>
   <button id="m-size" class="pill">Text size</button>
   <button id="m-how" class="pill">How to use</button>
   <button id="m-update" class="pill">Check for updates</button>
   <div id="update-msg"></div>
   <button id="m-about" class="pill">About and licence</button>
   <div id="ver"></div>
+</div>
+
+<!-- File menu (tap the script name) -->
+<div id="filemenu" class="sheet" hidden>
+  <button id="f-save" class="pill big">Save</button>
+  <button id="f-close" class="pill big accent">Save and close</button>
+  <button id="f-open" class="pill">Open another script</button>
+  <button id="f-new" class="pill">New script</button>
+  <button id="f-openfile" class="pill">Open a file (PDF, Final Draft, Fountain)</button>
+  <hr>
+  <button id="f-savefile" class="pill">Save a copy as a file (.fountain)</button>
+  <button id="f-fdx" class="pill">Export for Final Draft (.fdx)</button>
+  <button id="f-rename" class="pill">Rename this script</button>
+</div>
+
+<!-- Start screen: shown when no script is open -->
+<div id="home" hidden>
+  <div id="home-box">
+    <h1>ScriptWriter</h1>
+    <div class="home-btns">
+      <button id="h-new" class="pill big accent">New script</button>
+      <button id="h-openfile" class="pill big">Open a file<small>PDF, Final Draft or Fountain</small></button>
+    </div>
+    <h2>Scripts on this device</h2>
+    <div id="home-list"></div>
+    <div id="home-ver"></div>
+  </div>
 </div>
 
 <!-- Scene list -->
@@ -70,7 +93,7 @@
   </div>
 </div>
 
-<input type="file" id="filein" accept=".fountain,.txt,.fdx,text/plain" hidden>
+<input type="file" id="filein" accept=".pdf,.fountain,.txt,.fdx,application/pdf,text/plain" hidden>
 
 <!-- Built only when printing / making the PDF -->
 <div id="print"></div>
