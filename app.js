@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver15';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver16';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
@@ -587,6 +587,7 @@ function setType(i, t) {
   b.t = t;
   if (t === 'paren' && (!b.x.trim() || b.x === '(')) b.x = '()';
   if (t === 'trans' && !b.x.trim()) { b.x = 'CUT TO:'; b.auto = true; }
+  if (t === 'trans' && b.x.trim()) b.x = fixTrans(b.x.trim().toUpperCase());   // CUT TO -> CUT TO:
   if (was === 'trans' && t !== 'trans' && b.auto) { b.x = ''; }
   if (t !== 'trans') delete b.auto;
   if (b.autoName) { delete b.autoName; if (t !== 'char') b.x = ''; }
@@ -1058,12 +1059,12 @@ function parsePlain(text) {
   for (let i = 0; i < L.length; i++) {
     const { d, t } = L[i];
     if (d < 0) { inSpeech = false; prevBlank = true; continue; }
-    if (/^\(?CONTINUED:?\)?$/i.test(t) || /^\(MORE\)$/i.test(t) || /^\d+\.?$/.test(t) || /^Page\s*\d+$/i.test(t)) continue;
+    if (/^\(?CONTINUED:?\)?$/i.test(t) || /^\(MORE\)$/i.test(t) || /^[\d.\s]+$/.test(t) || /^Page\s*\d+$/i.test(t)) continue;
     let nx = null; for (let k = i + 1; k < L.length; k++) { if (L[k].d >= 0) { nx = L[k]; nx.gap = k > i + 1; break; } }
     const slug = t.replace(/^\d+[A-Z]?\.?\s+/, '').replace(/\s+\d+[A-Z]?\.?$/, '');
     if (d < 5 && SCENE_START.test(slug)) { blocks.push({ t: 'scene', x: slug }); inSpeech = false; prevBlank = false; continue; }
-    if (t === t.toUpperCase() && (d >= 30 || /^(CUT TO|DISSOLVE TO|SMASH CUT TO|MATCH CUT TO|FADE OUT|FADE TO BLACK)[:.]?$/.test(t)) && /(:|\.)$/.test(t)) {
-      blocks.push({ t: 'trans', x: t }); inSpeech = false; prevBlank = false; continue;
+    if ((TRANS_WORDS.test(t) && d >= 5) || (t === t.toUpperCase() && d >= 30 && /(:|\.)$/.test(t))) {
+      blocks.push({ t: 'trans', x: fixTrans(t) }); inSpeech = false; prevBlank = false; continue;
     }
     if (d >= 5 && isCueText(t) && nx && !nx.gap && nx.d >= 5) {      // a name, with the speech right under it
       const [name, par] = splitCue(t);
@@ -1137,6 +1138,9 @@ function loadPdfLib() {
   });
 }
 const PDF_SLUG = /^(INT|EXT|EST|INT\.?\/EXT|EXT\.?\/INT|I\/E)[.\s]/i;
+// transitions, with or without the colon
+const TRANS_WORDS = /^(CUT TO|SMASH CUT TO|MATCH CUT TO|JUMP CUT TO|HARD CUT TO|DISSOLVE TO|FADE TO BLACK|FADE OUT|FADE IN|CUT TO BLACK|WIPE TO|IRIS OUT|INTERCUT)\b[^a-z]*$/;
+const fixTrans = t => TRANS_WORDS.test(t) && !/[:.]$/.test(t) ? t + (/^(FADE (OUT|TO BLACK)|CUT TO BLACK)/.test(t) ? '.' : ':') : t;
 async function parsePDF(buf) {
   const lib = await loadPdfLib();
   lib.GlobalWorkerOptions.workerSrc = 'pdf.worker.js';
@@ -1212,14 +1216,15 @@ async function parsePDF(buf) {
       while (ws.length > 1 && /^\*+$/.test(ws[ws.length - 1].s.trim())) ws.pop();
       let t = txt(ws);
       if (!t || isNum(t) && ws[0].x < ax - 8) return;
-      if (/^\d+\.?$/.test(t) || /^\(?CONTINUED:?\)?(\s*\(\d+\))?$/i.test(t) || /^\(MORE\)$/i.test(t)) return;
+      if (/^[\d.\s]+$/.test(t) || /^\(?CONTINUED:?\)?(\s*\(\d+\))?$/i.test(t) || /^\(MORE\)$/i.test(t)) return;
       if (/^Page\s*\d+\.?$/i.test(t) || (/ · /.test(t) && /\bPage\s*\d+$/i.test(t))) return;
       if (/ · .*\d{1,2}\/\d{1,2}\/\d{2,4}/.test(t)) return;          // ScriptWriter page header
       const d = (ws[0].x - ax) / IN, right = ws[ws.length - 1].x + ws[ws.length - 1].w;
       const upper = isCueText(t) || (t === t.toUpperCase() && /[A-Z]/.test(t));
       const nxr = rows[ri + 1], nd = nxr ? (firstX(nxr) - ax) / IN : -1, nGap = !nxr || r.y - nxr.y > base * 1.5;
       let type;
-      if (d >= 0.5 && isCueText(t) && !nGap && nd >= 0.5 && d >= nd - 0.05 && !PDF_SLUG.test(t)) type = 'char';   // a name with its speech right under it
+      if (TRANS_WORDS.test(t) && d >= 1.5) type = 'trans';
+      else if (d >= 0.5 && isCueText(t) && !nGap && nd >= 0.5 && d >= nd - 0.05 && !PDF_SLUG.test(t)) type = 'char';   // a name with its speech right under it
       else if (d < 0.5 && PDF_SLUG.test(t.replace(/^\d+[A-Z]?\.?\s+/, ''))) { type = 'scene'; t = t.replace(/^\d+[A-Z]?\.?\s+/, '').replace(/\s+\d+[A-Z]?\.?$/, ''); }
       else if (upper && (d > 3.4 || (d > 2.6 && right > ax + 5.4 * IN)) && /(:|\.)$/.test(t)) type = 'trans';
       else if (d < 0.5) type = 'action';
@@ -1246,6 +1251,7 @@ async function parsePDF(buf) {
       if (contSpeech && (type === 'dial' || type === 'paren')) { contSpeech = false; if (last.t === type) { last.x += ' ' + t; return; } }
       contSpeech = false;
       if (last && last.t === type && !gapBefore && type !== 'char' && type !== 'scene' && type !== 'trans' && !(type === 'paren' && /\)$/.test(last.x))) { last.x += (type === 'action' ? '\n' : ' ') + t; return; }
+      if (type === 'trans') t = fixTrans(t);
       if (type === 'char') { const [name, par] = splitCue(t); blocks.push({ t: 'char', x: name }); if (par) blocks.push({ t: 'paren', x: par }); return; }
       blocks.push({ t: type, x: t });
     });
