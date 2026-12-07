@@ -39,12 +39,18 @@ body.size2 { --fs: 20px; }
 #menu { right: 8px; display: flex; flex-direction: column; gap: 6px; min-width: 250px; }
 #menu .pill { text-align: left; }
 #update-msg, #ver { font-size: 13px; color: #aaa; padding: 2px 4px; }
-#scenes { left: 8px; width: min(440px, calc(100% - 16px)); }
-#scenes button {
-  display: flex; gap: 10px; width: 100%; text-align: left; font: 14px/1.3 "Courier New", Courier, monospace;
-  background: none; color: #eee; border: 0; border-bottom: 1px solid #3a3a3a; padding: 10px 6px; cursor: pointer;
-}
-#scenes button b { min-width: 2.2em; color: #f39c8f; }
+#scenes { left: 8px; width: min(520px, calc(100% - 16px)); max-height: calc(100% - 150px - var(--kb)); }
+#scenes .hint { font-size: 13px; color: #aaa; padding: 2px 4px 8px; }
+.srow { display: flex; align-items: stretch; gap: 6px; margin-bottom: 6px; background: #333; border-radius: 10px; }
+.srow .grip { flex: none; display: flex; align-items: center; justify-content: center; width: 48px; font-size: 22px;
+  cursor: grab; touch-action: none; user-select: none; border-right: 1px solid #262626; }
+.srow .go { flex: 1; min-width: 0; display: flex; gap: 10px; text-align: left; background: none; color: #eee; border: 0;
+  padding: 11px 8px; cursor: pointer; font: 14px/1.3 "Courier New", Courier, monospace; }
+.srow .go b { min-width: 2em; color: #f39c8f; }
+.srow .h { min-width: 0; font-weight: 700; }
+.srow small { display: block; font: 12px system-ui, sans-serif; color: #999; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srow.dragging { background: #4a3a1a; box-shadow: 0 6px 18px rgba(0,0,0,.6); outline: 2px solid #ffd86b; }
+.srow.dragging .grip { cursor: grabbing; }
 #scenes .empty { color: #999; padding: 8px; }
 
 /* ---------- the page ---------- */

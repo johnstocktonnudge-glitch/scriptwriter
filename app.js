@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver4';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver5';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
@@ -644,20 +644,80 @@ $('scroller').addEventListener('click', e => {
 /* ---------- top bar ---------- */
 function closeSheets() { $('menu').hidden = true; $('scenes').hidden = true; }
 $('more').onclick = () => { const h = $('menu').hidden; closeSheets(); $('menu').hidden = !h; $('update-msg').textContent = ''; };
+/* ---------- Scenes: a list of cells; tap to jump, drag the hand to move a whole scene ---------- */
+function sceneChunks() {                // [{start, end}] - a scene runs from its heading to the next heading
+  const starts = [];
+  P.blocks.forEach((b, i) => { if (b.t === 'scene' && b.x.trim()) starts.push(i); });
+  return starts.map((st, k) => ({ start: st, end: k + 1 < starts.length ? starts[k + 1] : P.blocks.length }));
+}
+function renderScenes() {
+  const box = $('scenes'), keep = box.scrollTop;
+  box.textContent = '';
+  const n = numbers(), chunks = sceneChunks();
+  if (!chunks.length) { box.innerHTML = '<div class="empty">No scenes yet.</div>'; return; }
+  const pageOf = {};
+  paginate().forEach((pg, k) => pg.parts.forEach(pt => pt.items.forEach(it => { if (it.i >= 0 && !(it.i in pageOf)) pageOf[it.i] = k + 1; })));
+  const hint = document.createElement('div'); hint.className = 'hint';
+  hint.textContent = 'Tap a scene to go to it. Drag the hand to move it.';
+  box.appendChild(hint);
+  chunks.forEach((c, k) => {
+    const row = document.createElement('div'); row.className = 'srow'; row.dataset.k = k;
+    const first = P.blocks.slice(c.start + 1, c.end).find(b => b.x.trim());
+    row.innerHTML = '<span class="grip" title="Drag to move">&#9995;</span>' +
+      '<button class="go"><b>' + n[c.start] + '</b><span class="h">' + esc(P.blocks[c.start].x.toUpperCase()) +
+      '<small>Page ' + (pageOf[c.start] || 1) + (first ? ' &middot; ' + esc(first.x.slice(0, 60)) : '') + '</small></span></button>';
+    row.querySelector('.go').onclick = () => { closeSheets(); focusBlock(c.start, 'end', true); };
+    dragRow(row, row.querySelector('.grip'));
+    box.appendChild(row);
+  });
+  box.scrollTop = keep;
+}
+function dragRow(row, grip) {
+  grip.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const box = $('scenes');
+    row.classList.add('dragging');
+    let lastY = e.clientY, scrollTimer = null;
+    const move = ev => {
+      lastY = ev.clientY;
+      // swap with the neighbour the finger has passed
+      const prev = row.previousElementSibling, next = row.nextElementSibling;
+      // the neighbours move round the cell you are holding (moving the held cell itself would drop your grip)
+      if (prev && prev.classList.contains('srow')) { const r = prev.getBoundingClientRect(); if (lastY < r.top + r.height / 2) box.insertBefore(prev, row.nextSibling); }
+      if (next && next.classList.contains('srow')) { const r = next.getBoundingClientRect(); if (lastY > r.top + r.height / 2) box.insertBefore(next, row); }
+    };
+    // near the top or bottom of the list, it scrolls by itself
+    scrollTimer = setInterval(() => {
+      const r = box.getBoundingClientRect();
+      if (lastY < r.top + 40) { box.scrollTop -= 12; move({ clientY: lastY }); }
+      else if (lastY > r.bottom - 40) { box.scrollTop += 12; move({ clientY: lastY }); }
+    }, 30);
+    const up = () => {
+      clearInterval(scrollTimer);
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', up);
+      row.classList.remove('dragging');
+      const order = [...box.querySelectorAll('.srow')].map(r => +r.dataset.k);
+      if (order.some((k, j) => k !== j)) moveScenes(order);
+      renderScenes();
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.addEventListener('pointercancel', up);
+  });
+}
+function moveScenes(order) {
+  commit();
+  const chunks = sceneChunks();
+  const lead = P.blocks.slice(0, chunks[0].start);                 // anything before the first heading (e.g. FADE IN:) stays put
+  P.blocks = lead.concat(...order.map(k => P.blocks.slice(chunks[k].start, chunks[k].end)));
+  render(); scheduleSave(); commit();
+  toast('Scene moved - numbers and pages updated');
+}
 $('scenesbtn').onclick = () => {
   const box = $('scenes'), h = box.hidden; closeSheets(); if (!h) return;
-  box.textContent = '';
-  const n = numbers(); let any = false;
-  P.blocks.forEach((b, i) => {
-    if (b.t !== 'scene' || !b.x.trim()) return;
-    any = true;
-    const btn = document.createElement('button');
-    btn.innerHTML = '<b>' + n[i] + '</b><span>' + esc(b.x.toUpperCase()) + '</span>';
-    btn.onclick = () => { closeSheets(); focusBlock(i, 'end', true); };
-    box.appendChild(btn);
-  });
-  if (!any) box.innerHTML = '<div class="empty">No scenes yet.</div>';
-  box.hidden = false;
+  renderScenes(); box.hidden = false; box.scrollTop = 0;
 };
 $('undo').addEventListener('pointerdown', e => e.preventDefault());
 $('redo').addEventListener('pointerdown', e => e.preventDefault());
@@ -794,7 +854,7 @@ function parseFountain(text) {
   text = text.replace(/\r\n?/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\[\[[\s\S]*?\]\]/g, '');
   const lines = text.split('\n'), meta = {}, blocks = [];
   let i = 0;
-  if (/^[A-Za-z][A-Za-z ]*:/.test(lines[0] || '') && !SCENE_START.test(lines[0])) {   // title page
+  if (/^(title|credit|author|authors|source|draft date|date|contact|copyright|notes|revision)\s*:/i.test(lines[0] || '')) {   // title page
     let key = null;
     for (; i < lines.length && lines[i].trim(); i++) {
       const m = lines[i].match(/^([A-Za-z][A-Za-z ]*):\s*(.*)$/);
@@ -938,6 +998,10 @@ Spelling and capitals
 - Add puts the word in your own word list on this device, so it is not flagged again. Character names and places in scene headings are never flagged.
 - Leave a dialogue or action line without a full stop and one is put in for you (not if it already ends with . ! ? , - ... or a quote).
 - Dialogue and action get a capital letter at the start and after . ! or ? (not after ...), and i on its own becomes I.
+
+Scenes
+- Scenes (top left) lists every scene as a cell with its number, page and first line. Tap one to go there.
+- Drag the hand to move a scene up or down. The whole scene moves, and scene numbers, speech numbers and pages update. Undo puts it back.
 
 Pages
 - Page numbers show as Page with the number in a circle, top right, on screen and in the PDF. Both break in the same places.
