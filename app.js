@@ -1,14 +1,23 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver5';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver6';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
 /* ---------- script elements ---------- */
 const TYPES = ['scene', 'action', 'char', 'paren', 'dial', 'trans'];
 const PLACEHOLDER = { scene: 'INT. PLACE - DAY', action: 'Action', char: 'CHARACTER', paren: '(parenthetical)', dial: 'Dialogue', trans: 'CUT TO:' };
-const NEXT_ON_ENTER = { scene: 'action', action: 'action', char: 'dial', paren: 'dial', dial: 'action', trans: 'scene' };
+const NEXT_ON_ENTER = { scene: 'action', action: 'action', char: 'dial', paren: 'dial', dial: 'dial', trans: 'scene' };
+// Enter on an empty line steps through these, starting from the obvious one. Which list depends on the line above.
+const CYCLE = {
+  dial:   ['dial', 'char', 'action', 'trans', 'scene'],
+  paren:  ['dial', 'char', 'action', 'trans', 'scene'],
+  char:   ['dial', 'action', 'char', 'trans', 'scene'],
+  action: ['action', 'char', 'trans', 'scene', 'dial'],
+  scene:  ['action', 'char', 'trans', 'scene', 'dial'],
+  trans:  ['scene', 'action', 'char', 'trans', 'dial']
+};
 const TAB_NEXT = { action: 'char', char: 'trans', trans: 'scene', scene: 'action', dial: 'paren', paren: 'dial' };
 const TAB_BACK = { action: 'scene', scene: 'trans', trans: 'char', char: 'action', dial: 'paren', paren: 'dial' };
 const UPPER = { scene: 1, char: 1, trans: 1 };
@@ -385,7 +394,11 @@ function doEnter(i, s, en) {
         removeBlock(i - 1); focusBlock(i - 1, 0); cur = i - 1; showType(); renumber(); updatePages(); scheduleSave(); commit();
         return;
       }
-      setType(i, { dial: 'action', action: 'char', char: 'trans', trans: 'scene', scene: 'action', paren: 'dial' }[b.t]);
+      if (b.t === 'paren') { setType(i, 'dial'); return; }
+      let k = i - 1; while (k >= 0 && !P.blocks[k].x.trim()) k--;
+      const list = CYCLE[k >= 0 ? P.blocks[k].t : 'scene'];
+      const at = list.indexOf(b.t);
+      setType(i, list[(at + 1) % list.length]);
       return;
     }
     b.x = before.replace(/\s+$/, '');
@@ -978,9 +991,12 @@ function makePdf() {
 
 /* ---------- how to use, licence ---------- */
 const HOW = `Typing
-- Everything is done with Enter. After a line with words in it, Enter starts the next line:
-  Scene heading > Action, Action > Action, Character > Dialogue, Dialogue > Action, Transition > Scene heading.
-- Enter on an empty line steps it on: Dialogue > Action > Character > Transition (CUT TO:) > Scene heading > Action ...
+- Everything is done with Enter. After a line with words in it, Enter starts a new line of the obvious type:
+  Scene heading > Action, Action > Action, Character > Dialogue, Dialogue > Dialogue, Transition > Scene heading.
+- Press Enter again on the empty line to step to the next most likely type:
+  after Dialogue: Dialogue > Character > Action > Transition (CUT TO:) > Scene heading, then round again.
+  after Action: Action > Character > Transition > Scene heading > Dialogue.
+  after Character: Dialogue > Action > Character > Transition > Scene heading.
 - On CUT TO:, Enter keeps it and starts a Scene heading. Press Enter again on that empty heading if you did not want the CUT TO: (it goes).
 - Tab changes the line you are on: Action > Character > Transition > Scene. In dialogue, Tab switches Dialogue / (Parenthetical).
 - Type ( at the start of dialogue for a parenthetical.
