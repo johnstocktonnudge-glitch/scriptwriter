@@ -29,6 +29,7 @@
 </header>
 
 <div id="menu" class="sheet" hidden>
+  <button id="m-fs" class="pill">Full screen</button>
   <button id="m-title" class="pill">Title page</button>
   <button id="m-size" class="pill">Text size</button>
   <button id="m-how" class="pill">How to use</button>
@@ -36,6 +37,12 @@
   <div id="update-msg"></div>
   <button id="m-about" class="pill">About and licence</button>
   <div id="ver"></div>
+</div>
+
+<!-- Full screen: only these two small buttons stay -->
+<div id="fsbar" hidden>
+  <button id="fs-undo" class="pill" aria-label="Undo">&#8630;</button>
+  <button id="fs-exit" class="pill">Exit full screen</button>
 </div>
 
 <!-- Highlight tools: shown while highlights are on -->

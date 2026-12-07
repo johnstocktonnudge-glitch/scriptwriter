@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver13';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver14';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
@@ -925,6 +925,7 @@ function closeScript() {                 // Save and close
   P = null; els = []; page.textContent = ''; cur = 0;
   index.current = null; saveIndex();
   closeSheets(); $('suggest').hidden = true; setTool(null); $('hltools').hidden = true;
+  if (document.body.classList.contains('fs')) setFS(false);
   showHome();
 }
 function showHome() {
@@ -1371,6 +1372,10 @@ Highlight
 - Tap Pen or Eraser again (so neither is yellow) to go back to typing.
 - Each line is fixed to the script line where it starts, so it moves with the text. Highlights show on screen (not in the PDF yet).
 
+Phone and full screen
+- When the phone keyboard is up, the bars slim down and the highlight tools hide, to give the page more room.
+- ... > Full screen hides the top bar (and the phone's own bars where it can). Only Undo and Exit full screen stay, top right.
+
 Pages
 - Page numbers show as Page with the number in a circle, top right, on screen and in the PDF. Both break in the same places.
 - A speech is kept together on one page, and a scene heading is never left at the bottom of a page.
@@ -1452,6 +1457,35 @@ if (window.visualViewport) {
   const kb = () => document.body.style.setProperty('--kb', Math.max(0, window.innerHeight - vv.height - vv.offsetTop) + 'px');
   vv.addEventListener('resize', kb); vv.addEventListener('scroll', kb);
 }
+/* Phone keyboard up? (the visible area shrinks a lot) - then slim everything down */
+let fullH = 0;
+function kbCheck() {
+  const h = window.visualViewport ? Math.min(window.innerHeight, window.visualViewport.height) : window.innerHeight;
+  fullH = Math.max(fullH, h);
+  const up = matchMedia('(pointer: coarse)').matches && h < fullH * 0.75;
+  if (up !== document.body.classList.contains('kb')) { document.body.classList.toggle('kb', up); requestAnimationFrame(centerCaret); }
+}
+addEventListener('resize', kbCheck);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', kbCheck);
+addEventListener('orientationchange', () => { fullH = 0; setTimeout(kbCheck, 400); });
+
+/* Full screen: no top bar, and the phone's own bars hidden where the browser allows */
+function setFS(on) {
+  document.body.classList.toggle('fs', on);
+  $('fsbar').hidden = !on;
+  closeSheets();
+  try {
+    if (on && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  } catch (e) {}
+  setTimeout(() => { fullH = 0; kbCheck(); queueHL(); requestAnimationFrame(centerCaret); }, 300);
+}
+$('m-fs').onclick = () => setFS(true);
+$('fs-exit').onclick = () => setFS(false);
+$('fs-undo').addEventListener('pointerdown', e => e.preventDefault());
+$('fs-exit').addEventListener('pointerdown', e => e.preventDefault());
+$('fs-undo').onclick = undo;
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('fs')) setFS(false); });
 addEventListener('pagehide', saveNow);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 
@@ -1463,5 +1497,6 @@ function startup() {
   else showHome();
 }
 applySize();
+kbCheck();
 startup();
 setTimeout(loadWords, 800);

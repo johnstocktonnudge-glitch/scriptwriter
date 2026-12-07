@@ -2,7 +2,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
-  --fs: 16px; --kb: 0px;
+  --fs: 16px; --kb: 0px; --th: 62px; --top: 64px;
   background: #3a3a3a; color: #111;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-text-size-adjust: 100%;
@@ -73,7 +73,7 @@ body.size2 { --fs: 20px; }
 /* ---------- the page ---------- */
 #scroller {
   position: fixed; top: 0; left: 0; right: 0; bottom: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
-  padding: 64px 0 calc(130px + var(--kb));
+  padding: var(--top) 0 calc(var(--th) + 70px + var(--kb));
 }
 #page {
   /* 61 Courier characters wide = a screenplay line. Indents below are fractions of that. */
@@ -140,7 +140,7 @@ body.erasing #page { cursor: cell; }
 
 /* ---------- suggestions and element buttons ---------- */
 #suggest {
-  position: fixed; left: 0; right: 0; z-index: 15; bottom: calc(62px + var(--kb) + env(safe-area-inset-bottom));
+  position: fixed; left: 0; right: 0; z-index: 15; bottom: calc(var(--th) + var(--kb) + env(safe-area-inset-bottom));
   display: flex; gap: 6px; overflow-x: auto; padding: 6px 8px; background: rgba(30,30,30,.92);
 }
 #suggest button {
@@ -218,3 +218,21 @@ body.erasing #page { cursor: cell; }
   .p-title .contact { position: absolute; left: 1in; bottom: 0.5in; text-align: left; white-space: pre-wrap; }
   .p-title .draft { position: absolute; right: 0; bottom: 0.5in; text-align: right; }
 }
+
+/* ---------- keyboard up (phone): everything slimmer, so the page gets the room ---------- */
+body.kb { --th: 48px; --top: 50px; }
+body.kb #hltools { display: none; }
+body.kb #top { padding-top: 4px; padding-bottom: 4px; }
+body.kb #top .pill { padding: 6px 9px; font-size: 14px; }
+body.kb #types { padding-top: 4px; padding-bottom: 4px; }
+body.kb #types button { padding: 8px 2px; font-size: 13px; }
+body.kb #suggest { padding: 4px 6px; }
+body.kb #suggest button { padding: 6px 10px; font-size: 14px; }
+body.kb .sheet { top: 44px; }
+
+/* ---------- full screen ---------- */
+body.fs { --top: 10px; }
+body.fs #top, body.fs #hltools { display: none !important; }
+#fsbar { position: fixed; z-index: 22; top: max(6px, env(safe-area-inset-top)); right: 6px; display: flex; gap: 6px; opacity: .85; }
+#fsbar .pill { padding: 7px 11px; font-size: 13px; background: rgba(40,40,40,.85); }
+body.fs #page { padding-top: 2.6em; }
