@@ -100,6 +100,16 @@ body.size2 { --fs: 20px; }
 /* Placeholders say what each line is while it is empty */
 .blk textarea::placeholder { color: #bbb; text-transform: none; font-weight: 400; }
 
+/* Highlighter lines drawn over the page */
+#page { position: relative; }
+#hl { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 2; mix-blend-mode: multiply; }
+#hl line { stroke: #ffe14a; stroke-opacity: .85; stroke-linecap: butt; }
+#hl line.pre { stroke-opacity: .5; }
+body.hlmode #page { cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
+body.hlmode #page textarea { pointer-events: none; }
+#hlbtn.on { background: #ffd400; color: #111; font-weight: 700; }
+@media (max-width: 430px) { #hlbtn { padding: 9px 8px; font-size: 13px; } }
+
 /* Page markers: a gap between sheets, and Page (n) top right */
 .pgmark { margin: 1.25em calc(-1 * var(--padR)) 0 calc(-1 * var(--padL)); font: 600 13px system-ui, sans-serif; color: #666; user-select: none; }
 .pgmark.first { margin-top: 0; }

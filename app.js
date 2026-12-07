@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver11';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver12';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
@@ -90,6 +90,7 @@ function makeEl(b) {
   return w;
 }
 function render() {
+  P.blocks.forEach(b => { if (!b.id) b.id = uid(); });
   page.textContent = ''; lastEl = null; pageStarts = '';
   els = P.blocks.map(makeEl);
   const f = document.createDocumentFragment();
@@ -106,6 +107,7 @@ function sizeAll() {
   els.forEach((e, i) => { e.lastChild.style.height = h[i] + 'px'; });
 }
 function insertBlock(i, b) {
+  if (!b.id) b.id = uid();
   P.blocks.splice(i, 0, b);
   const el = makeEl(b);
   page.insertBefore(el, els[i] || null);
@@ -126,6 +128,87 @@ function focusBlock(i, caret, center) {
   if (center) els[i].scrollIntoView({ block: 'center' });
   requestAnimationFrame(centerCaret);
 }
+
+/* ---------- Highlight: straight lines only, horizontal or vertical ----------
+   Each line belongs to the script line it starts on (b.hl), so it moves with the text.
+   x is a fraction of the text column width; y is in em from the top of that line's block.
+   A vertical line ends on another block (end: its id), so it stretches if the text between grows. */
+let hlMode = false, hlQueued = false, hlDraw = null;
+function queueHL() { if (!hlQueued) { hlQueued = true; requestAnimationFrame(() => { hlQueued = false; drawHL(); }); } }
+function colBox() {
+  const cs = getComputedStyle(page), pl = parseFloat(cs.paddingLeft), pr = parseFloat(cs.paddingRight);
+  const r = page.getBoundingClientRect();
+  return { r, left: pl, width: page.clientWidth - pl - pr, em: parseFloat(cs.fontSize) };
+}
+function blockTop(i) { return els[i].offsetTop; }      // relative to #page
+function drawHL() {
+  if (!P) return;
+  let svg = $('hl');
+  if (!svg) { svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.id = 'hl'; }
+  if (svg.parentNode !== page) page.appendChild(svg);
+  const c = colBox(), idx = {};
+  P.blocks.forEach((b, i) => { idx[b.id] = i; });
+  svg.setAttribute('width', page.scrollWidth); svg.setAttribute('height', page.scrollHeight);
+  const lines = [];
+  P.blocks.forEach((b, i) => (b.hl || []).forEach((h, k) => {
+    const x1 = c.left + h.x1 * c.width, y1 = blockTop(i) + h.y1 * c.em;
+    let x2 = c.left + h.x2 * c.width, y2 = y1 + (h.y2 - h.y1) * c.em;
+    if (h.end && idx[h.end] !== undefined) y2 = blockTop(idx[h.end]) + h.y2 * c.em;
+    lines.push({ x1, y1, x2, y2, i, k, v: h.x1 === h.x2 });
+  }));
+  if (hlDraw) lines.push(Object.assign({ pre: true }, hlDraw));
+  svg.innerHTML = lines.map(l => '<line' + (l.pre ? ' class="pre"' : '') + ' x1="' + l.x1 + '" y1="' + l.y1 + '" x2="' + l.x2 + '" y2="' + l.y2 +
+    '" stroke-width="' + (c.em * 1.15) + '"/>').join('');
+  svg._lines = lines;
+}
+function blockAt(y) {                    // y relative to #page: the block that holds it (or the nearest above)
+  let best = 0;
+  for (let i = 0; i < els.length; i++) { if (els[i].offsetTop <= y) best = i; else break; }
+  return best;
+}
+$('hlbtn').onclick = () => {
+  hlMode = !hlMode;
+  document.body.classList.toggle('hlmode', hlMode);
+  $('hlbtn').classList.toggle('on', hlMode);
+  if (hlMode) { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); toast('Drag to draw a straight line. Tap a line to remove it.', 3000); }
+};
+$('hlbtn').addEventListener('pointerdown', e => e.preventDefault());
+page.addEventListener('pointerdown', e => {
+  if (!hlMode || !P) return;
+  e.preventDefault();
+  const c = colBox(), sx = e.clientX - c.r.left, sy = e.clientY - c.r.top;
+  let moved = false;
+  page.setPointerCapture(e.pointerId);
+  const mv = ev => {
+    let ex = ev.clientX - c.r.left, ey = ev.clientY - c.r.top;
+    if (Math.abs(ex - sx) + Math.abs(ey - sy) > 6) moved = true;
+    if (Math.abs(ex - sx) >= Math.abs(ey - sy)) ey = sy; else ex = sx;        // snap: horizontal or vertical
+    hlDraw = { x1: Math.min(sx, ex), y1: Math.min(sy, ey), x2: Math.max(sx, ex), y2: Math.max(sy, ey) };
+    // keep the end in view
+    const sc = $('scroller'), vr = sc.getBoundingClientRect();
+    if (ev.clientY > vr.bottom - 120) sc.scrollTop += 8; else if (ev.clientY < vr.top + 80) sc.scrollTop -= 8;
+    drawHL();
+  };
+  const up = ev => {
+    page.removeEventListener('pointermove', mv); page.removeEventListener('pointerup', up); page.removeEventListener('pointercancel', up);
+    const d = hlDraw; hlDraw = null;
+    if (!moved || !d || (d.x2 - d.x1 < 8 && d.y2 - d.y1 < 8)) {
+      // a tap: remove the line under the finger
+      const lines = ($('hl') && $('hl')._lines) || [], half = c.em * 0.7;
+      const hit = lines.filter(l => !l.pre).find(l => sx >= Math.min(l.x1, l.x2) - half && sx <= Math.max(l.x1, l.x2) + half && sy >= Math.min(l.y1, l.y2) - half && sy <= Math.max(l.y1, l.y2) + half);
+      if (hit) { commit(); P.blocks[hit.i].hl.splice(hit.k, 1); if (!P.blocks[hit.i].hl.length) delete P.blocks[hit.i].hl; commit(); scheduleSave(); }
+      drawHL(); return;
+    }
+    commit();
+    const i = blockAt(d.y1), j = blockAt(d.y2), b = P.blocks[i];
+    const h = { x1: (d.x1 - c.left) / c.width, x2: (d.x2 - c.left) / c.width, y1: (d.y1 - blockTop(i)) / c.em, y2: (d.y2 - blockTop(i)) / c.em };
+    if (h.x1 === h.x2 && j !== i) { h.end = P.blocks[j].id; h.y2 = (d.y2 - blockTop(j)) / c.em; }
+    else if (h.x1 !== h.x2) { h.y2 = h.y1; }
+    (b.hl = b.hl || []).push(h);
+    commit(); scheduleSave(); drawHL();
+  };
+  page.addEventListener('pointermove', mv); page.addEventListener('pointerup', up); page.addEventListener('pointercancel', up);
+});
 
 /* ---------- scrolling: like a word processor from the top; once you type past the middle, the page moves up ---------- */
 let lastPointer = 0;
@@ -242,6 +325,7 @@ function paginate() {
 }
 let pageStarts = '';
 function updatePages() {
+  queueHL();
   const pages = paginate();
   $('pages').textContent = P.blocks.some(b => b.x.trim()) ? pages.length + (pages.length === 1 ? ' page' : ' pages') : '';
   // page markers on screen, before the first line of each page
@@ -381,7 +465,7 @@ function colsOf(ta) {
   }
   return Math.max(1, Math.floor(ta.clientWidth / (charW || 8)));
 }
-addEventListener('resize', () => { charW = 0; if (P) sizeAll(); });
+addEventListener('resize', () => { charW = 0; if (P) { sizeAll(); queueHL(); } });
 
 function doEnter(i, s, en) {
   commit();
@@ -670,6 +754,7 @@ document.addEventListener('focusout', () => setTimeout(() => {
 
 /* tapping the empty page below the last line puts the cursor there */
 $('scroller').addEventListener('click', e => {
+  if (hlMode || !P) return;
   if (e.target === page || e.target.id === 'scroller') {
     const last = P.blocks.length - 1;
     const r = els[last].getBoundingClientRect();
@@ -1248,6 +1333,11 @@ Spelling and capitals
 Scenes
 - Scenes (top left) lists every scene as a cell with its number, page and first line. Tap one to go there.
 - Drag the hand to move a scene up or down. The whole scene moves, and scene numbers, speech numbers and pages update. Undo puts it back.
+
+Highlight
+- Tap Highlight (top bar) to turn the highlighter on. Drag on the page: the line is always straight, across or down, whichever way you move most.
+- Tap a line to remove it. Undo works too. Tap Highlight again to go back to typing.
+- Each line is fixed to the script line where it starts, so it moves with the text. Highlights show on screen (not in the PDF yet).
 
 Pages
 - Page numbers show as Page with the number in a circle, top right, on screen and in the PDF. Both break in the same places.
