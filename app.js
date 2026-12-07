@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver3';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver4';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
@@ -80,7 +80,7 @@ function makeEl(b) {
   return w;
 }
 function render() {
-  page.textContent = ''; lastEl = null;
+  page.textContent = ''; lastEl = null; pageStarts = '';
   els = P.blocks.map(makeEl);
   const f = document.createDocumentFragment();
   els.forEach(e => f.appendChild(e));
@@ -113,10 +113,11 @@ function focusBlock(i, caret, center) {
   ta.focus({ preventScroll: true });
   const pos = caret === 'end' ? ta.value.length : (caret || 0);
   ta.setSelectionRange(pos, pos);
+  if (center) els[i].scrollIntoView({ block: 'center' });
   requestAnimationFrame(centerCaret);
 }
 
-/* ---------- keep the line you are typing in the middle of the screen ---------- */
+/* ---------- scrolling: like a word processor from the top; once you type past the middle, the page moves up ---------- */
 let lastPointer = 0;
 function centerCaret() {
   const ta = document.activeElement;
@@ -127,11 +128,18 @@ function centerCaret() {
   const y = ta.getBoundingClientRect().top + r * lh + lh / 2;
   const top = $('top').getBoundingClientRect().bottom;
   const bot = (!$('suggest').hidden ? $('suggest') : $('types')).getBoundingClientRect().top;
-  const d = y - (top + bot) / 2;
-  if (Math.abs(d) < 3) return;
   const sc = $('scroller');
-  // a tap or click glides there; typing jumps, so the line never wobbles
-  if (Date.now() - lastPointer < 400) sc.scrollBy({ top: d, behavior: 'smooth' }); else sc.scrollTop += d;
+  if (Date.now() - lastPointer < 400) {           // you clicked or tapped a line: only make sure it is not hidden
+    let d = 0;
+    if (y < top + lh) d = y - top - lh * 1.5; else if (y > bot - lh) d = y - bot + lh * 1.5;
+    if (d) sc.scrollBy({ top: d, behavior: 'smooth' });
+    return;
+  }
+  const mid = (top + bot) / 2;
+  let d = 0;
+  if (y > mid + 2) d = y - mid;                      // past the middle: keep the line in the middle
+  else if (y < top + lh) d = y - top - lh * 1.5;    // moved up out of sight
+  if (d) sc.scrollTop += d;
 }
 document.addEventListener('pointerdown', () => { lastPointer = Date.now(); }, true);
 document.addEventListener('selectionchange', () => requestAnimationFrame(centerCaret));
@@ -156,8 +164,11 @@ function renumber() {
   });
 }
 
-/* ---------- page count (an estimate, about 54 lines a page) ---------- */
-const COLS = { scene: 61, action: 61, char: 38, paren: 22, dial: 35, trans: 61 };
+/* ---------- pages: the same page breaks on screen and in the PDF ----------
+   An A4 page holds 55 lines of 12pt Courier. Each element wraps at a fixed number of characters,
+   so the app knows exactly where every page ends. */
+const LPP = 55;
+const COLS = { scene: 60, action: 60, char: 38, paren: 22, dial: 35, trans: 60 };
 function rowStarts(text, cols) {
   const starts = [0]; let off = 0;
   text.split('\n').forEach((s, p) => {
@@ -172,15 +183,72 @@ function rowStarts(text, cols) {
   });
   return starts;
 }
-function updatePages() {
-  let lines = 0;
-  P.blocks.forEach(b => {
+function printText(b) { return UPPER[b.t] ? b.x.toUpperCase() : (b.t === 'paren' ? fixParen(b.x) : b.x); }
+function rowsOf(t, text) {
+  text = text.replace(/\s+$/, '');
+  const st = rowStarts(text, COLS[t]);
+  return st.map((a, k) => text.slice(a, k + 1 < st.length ? st[k + 1] : text.length).replace(/[\s\n]+$/, ''));
+}
+function paginate() {
+  // units: a speech (character + its parentheticals and dialogue) stays together; everything else is one block
+  const units = [];
+  P.blocks.forEach((b, i) => {
     if (!b.x.trim()) return;
-    lines += (b.t === 'dial' || b.t === 'paren') ? 0 : (b.t === 'scene' ? 2 : 1);
-    lines += rowStarts(b.x, COLS[b.t]).length;
+    const it = { i, t: b.t, rows: rowsOf(b.t, printText(b)) };
+    const last = units[units.length - 1];
+    if ((b.t === 'dial' || b.t === 'paren') && last && last.t === 'speech') last.items.push(it);
+    else units.push({ t: b.t === 'char' ? 'speech' : b.t, first: i, items: [it] });
   });
-  const pg = lines / 54;
-  $('pages').textContent = pg < 0.1 ? '' : (pg < 10 ? pg.toFixed(1) : Math.round(pg)) + ' pp';
+  const gapOf = u => u.t === 'scene' ? 2 : 1;
+  const hOf = u => u.items.reduce((a, it) => a + it.rows.length, 0);
+  const pages = [{ first: units[0] ? units[0].first : 0, parts: [] }];
+  let line = 0;
+  units.forEach((u, k) => {
+    const h = hOf(u);
+    let need = (line ? gapOf(u) : 0) + h;
+    const nx = units[k + 1];
+    if (u.t === 'scene' && nx) need += gapOf(nx) + Math.min(2, hOf(nx));      // never leave a heading at the foot of a page
+    if (line && line + need > LPP) { pages.push({ first: u.first, parts: [] }); line = 0; }
+    let gap = line ? gapOf(u) : 0;
+    if (line + gap + h <= LPP) { pages[pages.length - 1].parts.push({ u, gap, items: u.items }); line += gap + h; return; }
+    // taller than a whole page: split it, with (MORE) and (CONT'D) for a speech
+    const flat = [];
+    u.items.forEach(it => it.rows.forEach(r => flat.push({ i: it.i, t: it.t, r })));
+    const name = u.t === 'speech' ? flat[0].r.replace(/\s*\(CONT'D\)$/, '') : '';
+    while (flat.length) {
+      let room = LPP - line - gap - (u.t === 'speech' ? 1 : 0);
+      const take = flat.splice(0, Math.max(1, room));
+      const items = [];
+      take.forEach(f => { const l = items[items.length - 1]; if (l && l.i === f.i) l.rows.push(f.r); else items.push({ i: f.i, t: f.t, rows: [f.r] }); });
+      if (flat.length && u.t === 'speech') items.push({ i: -1, t: 'more', rows: ['(MORE)'] });
+      pages[pages.length - 1].parts.push({ u, gap, items });
+      if (flat.length) {
+        pages.push({ first: -1, parts: [] }); line = 0; gap = 0;
+        if (u.t === 'speech') flat.unshift({ i: -1, t: 'char', r: name + " (CONT'D)" });
+      } else line += gap + take.length;
+    }
+  });
+  return pages;
+}
+let pageStarts = '';
+function updatePages() {
+  const pages = paginate();
+  $('pages').textContent = P.blocks.some(b => b.x.trim()) ? pages.length + (pages.length === 1 ? ' page' : ' pages') : '';
+  // page markers on screen, before the first line of each page
+  const starts = pages.map(p => p.first);
+  const key = starts.join(',') + '|' + P.blocks.length;
+  if (key === pageStarts && page.querySelector('.pgmark')) return;
+  pageStarts = key;
+  page.querySelectorAll('.pgmark').forEach(m => m.remove());
+  pages.forEach((pg, k) => {
+    let at = k === 0 ? 0 : pg.first;
+    if (at < 0) return;
+    if (k === 0) { while (at > 0 && !P.blocks[at - 1].x.trim()) at--; at = 0; }
+    const m = document.createElement('div');
+    m.className = 'pgmark' + (k === 0 ? ' first' : '');
+    m.innerHTML = (k ? '<div class="gap"></div>' : '') + '<div class="lbl">Page <span class="circ">' + (k + 1) + '</span></div>';
+    page.insertBefore(m, els[at] || null);
+  });
 }
 
 /* ---------- undo / redo (whole script snapshots) ---------- */
@@ -235,6 +303,8 @@ function onInput(e) {
     return;
   }
   allowNewline = false;
+  if (b.auto) delete b.auto;                                         // you changed the CUT TO: yourself
+  if (b.t === 'scene' && i > 0 && P.blocks[i - 1].auto) delete P.blocks[i - 1].auto;   // a heading after CUT TO: keeps it
   if (e.inputType === 'insertText' && e.data && e.data.length === 1) {
     if (b.t === 'dial' || b.t === 'action') autoCaps(ta);
     if (b.t === 'dial' || b.t === 'action' || b.t === 'paren') checkLastWord(i, ta);
@@ -308,8 +378,14 @@ function doEnter(i, s, en) {
   if (b.t === 'paren' && after.trim() === ')') { before += ')'; after = ''; }   // the closing bracket was added for you
   if (!after.trim()) {
     const empty = !before.trim() || (b.t === 'paren' && /^\(\s*\)?$/.test(before.trim()));
-    if (empty) {                       // Enter on an empty line changes what it is instead of adding a line
-      setType(i, { action: 'char', char: 'action', dial: 'action', paren: 'dial', scene: 'action', trans: 'scene' }[b.t]);
+    if (empty) {
+      // Enter on an empty line steps it on: Dialogue > Action > Character > Transition (CUT TO:) > Scene heading > Action ...
+      if (b.t === 'scene' && i > 0 && P.blocks[i - 1].t === 'trans' && P.blocks[i - 1].auto) {
+        // Enter again straight after an untouched CUT TO: means no transition after all
+        removeBlock(i - 1); focusBlock(i - 1, 0); cur = i - 1; showType(); renumber(); updatePages(); scheduleSave(); commit();
+        return;
+      }
+      setType(i, { dial: 'action', action: 'char', char: 'trans', trans: 'scene', scene: 'action', paren: 'dial' }[b.t]);
       return;
     }
     b.x = before.replace(/\s+$/, '');
@@ -351,6 +427,9 @@ function setType(i, t) {
   const b = P.blocks[i], ta = taOf(i), was = b.t;
   b.t = t;
   if (t === 'paren' && (!b.x.trim() || b.x === '(')) b.x = '()';
+  if (t === 'trans' && !b.x.trim()) { b.x = 'CUT TO:'; b.auto = true; }
+  if (was === 'trans' && t !== 'trans' && b.auto) { b.x = ''; }
+  if (t !== 'trans') delete b.auto;
   if (was === 'paren' && t !== 'paren' && /^\(\s*\)$/.test(b.x)) b.x = '';
   ta.value = b.x;
   els[i].className = 'blk t-' + t + (i === cur ? ' focus' : '');
@@ -808,34 +887,30 @@ $('filein').onchange = async () => {
 function makePdf() {
   saveNow();
   const n = numbers(), parts = [];
+  const stamp = new Date().toLocaleString([], { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   if (P.title) {
-    parts.push('<div class="p-title"><div class="tt">' + esc(P.title) + '</div>' +
+    parts.push('<div class="p-page p-title"><div class="tt">' + esc(P.title) + '</div>' +
       (P.author ? '<div class="by">Written by</div><div class="by" style="margin-top:12pt">' + esc(P.author) + '</div>' : '') +
       '<div class="contact">' + esc(P.contact) + '</div><div class="draft">' + esc(P.draft) + '</div></div>');
   }
-  let speech = null;
-  const flush = () => { if (speech) { parts.push('<div class="p-speech">' + speech.join('') + '</div>'); speech = null; } };
-  P.blocks.forEach((b, i) => {
-    if (!b.x.trim()) return;
-    let txt = esc(UPPER[b.t] ? b.x.toUpperCase() : (b.t === 'paren' ? fixParen(b.x) : b.x));
-    if (b.t === 'char') {
-      flush();
-      speech = ['<div class="p-char"><span class="pn">' + n[i] + '</span>' + txt + '</div>'];
-    } else if ((b.t === 'dial' || b.t === 'paren') && speech) {
-      speech.push('<div class="p-' + b.t + '">' + txt + '</div>');
-    } else {
-      flush();
-      const nums = b.t === 'scene' ? '<span class="pn">' + n[i] + '</span><span class="pn r">' + n[i] + '</span>' : '';
-      parts.push('<div class="p-' + b.t + '">' + nums + txt + '</div>');
-    }
+  paginate().forEach((pg, k) => {
+    let h = '<div class="p-page"><div class="p-head"><span class="p-stamp">' + esc((P.title || P.name) + '  ·  ' + stamp) +
+      '</span><span class="p-no">Page <span class="circ">' + (k + 1) + '</span></span></div>';
+    pg.parts.forEach(part => {
+      h += '<div class="p-unit" style="margin-top:' + (part.gap * 12) + 'pt">';
+      part.items.forEach((it, j) => {
+        const first = j === 0 && part.items[0].i === part.u.first && it.i >= 0;
+        let num = '';
+        if (first && it.t === 'char') num = '<span class="pn">' + n[it.i] + '</span>';
+        if (first && it.t === 'scene') num = '<span class="pn">' + n[it.i] + '</span><span class="pn r">' + n[it.i] + '</span>';
+        h += '<div class="p-' + it.t + '">' + num + esc(it.rows.join('\n')) + '</div>';
+      });
+      h += '</div>';
+    });
+    parts.push(h + '</div>');
   });
-  flush();
   $('print').innerHTML = parts.join('');
-  const stamp = new Date().toLocaleString([], { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const css = s => '"' + String(s).replace(/["\\]/g, '\\$&').replace(/\n/g, ' ') + '"';
-  $('printhead').textContent = '@media print { @page { @top-left { content: ' + css((P.title || P.name) + '  ·  ' + stamp) +
-    '; font: 9pt "Courier New", monospace; } @top-right { content: counter(page) "."; font: 12pt "Courier New", monospace; } }' +
-    (P.title ? ' @page :first { @top-left { content: none; } @top-right { content: none; } } }' : ' }');
+  $('printhead').textContent = '';
   const oldTitle = document.title;
   document.title = fileName('').trim() + ' ' + stamp.replace(/[/:]/g, '-').replace(/,/g, '');
   setTimeout(() => { window.print(); document.title = oldTitle; }, 50);
@@ -843,8 +918,10 @@ function makePdf() {
 
 /* ---------- how to use, licence ---------- */
 const HOW = `Typing
-- Enter moves on: Scene heading > Action > ... ; Character > Dialogue > Action.
-- Enter on an empty line changes it instead: empty Action becomes Character, empty Character or Dialogue becomes Action.
+- Everything is done with Enter. After a line with words in it, Enter starts the next line:
+  Scene heading > Action, Action > Action, Character > Dialogue, Dialogue > Action, Transition > Scene heading.
+- Enter on an empty line steps it on: Dialogue > Action > Character > Transition (CUT TO:) > Scene heading > Action ...
+- On CUT TO:, Enter keeps it and starts a Scene heading. Press Enter again on that empty heading if you did not want the CUT TO: (it goes).
 - Tab changes the line you are on: Action > Character > Transition > Scene. In dialogue, Tab switches Dialogue / (Parenthetical).
 - Type ( at the start of dialogue for a parenthetical.
 - Shift+Enter makes a new line inside Action.
@@ -862,6 +939,10 @@ Spelling and capitals
 - Leave a dialogue or action line without a full stop and one is put in for you (not if it already ends with . ! ? , - ... or a quote).
 - Dialogue and action get a capital letter at the start and after . ! or ? (not after ...), and i on its own becomes I.
 
+Pages
+- Page numbers show as Page with the number in a circle, top right, on screen and in the PDF. Both break in the same places.
+- A speech is kept together on one page, and a scene heading is never left at the bottom of a page.
+
 Numbers
 - Every speech is numbered 1, 2, 3 ... through the whole script. Scenes are numbered too.
 - They update by themselves as you write. You never renumber anything.
@@ -871,7 +952,7 @@ Saving
 - Everything saves on this device as you type.
 - Save to file makes a .fountain file (plain text screenplay) to back up or move to another device. Open from file reads .fountain, .txt and Final Draft .fdx.
 - Export for Final Draft makes an .fdx file.
-- PDF opens the print window: choose Save as PDF. The date and time are on every page.`;
+- PDF opens the print window: choose Save as PDF, paper A4, margins Default, no headers and footers. The date and time are on every page.`;
 const TERMS = `ScriptWriter licence
 
 Copyright (c) 2026 John Stockton (GitHub: johnstocktonnudge-glitch). All rights reserved except as stated here.

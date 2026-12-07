@@ -56,7 +56,7 @@ body.size2 { --fs: 20px; }
   /* 61 Courier characters wide = a screenplay line. Indents below are fractions of that. */
   font: var(--fs)/1.25 "Courier New", Courier, "Courier Prime", monospace;
   background: #fff; margin: 0 auto; width: min(100%, calc(61ch + 8ch));
-  padding: 30vh 4ch 50vh; min-height: 100%;
+  --padL: 4ch; --padR: 4ch; padding: 1em var(--padR) 50vh var(--padL); min-height: 100%;
   box-shadow: 0 2px 20px rgba(0,0,0,.4);
 }
 .blk { position: relative; margin-top: 1.25em; border-radius: 4px; }
@@ -77,13 +77,22 @@ body.size2 { --fs: 20px; }
 /* Placeholders say what each line is while it is empty */
 .blk textarea::placeholder { color: #bbb; text-transform: none; font-weight: 400; }
 
+/* Page markers: a gap between sheets, and Page (n) top right */
+.pgmark { margin: 1.25em calc(-1 * var(--padR)) 0 calc(-1 * var(--padL)); font: 600 13px system-ui, sans-serif; color: #666; user-select: none; }
+.pgmark.first { margin-top: 0; }
+.pgmark .gap { height: 26px; background: #3a3a3a; margin-bottom: 14px; box-shadow: inset 0 6px 8px -6px rgba(0,0,0,.6); }
+.pgmark .lbl { text-align: right; padding-right: var(--padR); }
+.circ { display: inline-flex; align-items: center; justify-content: center; min-width: 1.7em; height: 1.7em; padding: 0 .25em;
+  border: 1.5px solid currentColor; border-radius: 999px; margin-left: .2em; }
+.pgmark + .blk { margin-top: .6em; }
+
 /* Live numbers in the margins */
 .num { position: absolute; top: 0; left: -3.6ch; width: 3.2ch; text-align: right; color: #c0392b; font-weight: 700; font-size: .85em; line-height: 1.47; pointer-events: none; }
 .num.r { left: auto; right: -3.6ch; text-align: left; }
 .t-char .num { left: -3.6ch; }
 .t-char .num.r { display: none; }
 @media (max-width: 520px) {
-  #page { padding-left: 3.6ch; padding-right: 1ch; }
+  #page { --padL: 3.6ch; --padR: 1ch; }
   .num { left: -3.4ch; }
   .num.r { display: none; }
 }
@@ -137,29 +146,32 @@ body.size2 { --fs: 20px; }
 }
 
 /* ---------- printing / PDF ---------- */
+/* The app decides every page break itself (same as on screen). Each .p-page is one A4 sheet. */
 #print { display: none; }
 @media print {
-  @page { size: A4; margin: 1in 0.77in 1in 0.5in; }
-  /* numbers sit in the 1in padding (anything left of the printed area gets cut off) */
+  @page { size: A4; margin: 0.5in 0.77in 0.5in 0.5in; }
   html, body { background: #fff; height: auto; }
   body > *:not(#print) { display: none !important; }
-  #print { display: block; font: 12pt/1 "Courier New", Courier, monospace; color: #000; width: 7in; padding-left: 1in; }
-  #print > div { position: relative; margin-top: 12pt; white-space: pre-wrap; }
-  #print .p-scene { margin-top: 24pt; text-transform: uppercase; font-weight: 700; break-after: avoid; }
-  #print .p-scene:first-child, #print .p-title + div { margin-top: 0; }
-  #print .p-action { width: 6in; }
-  #print .p-speech { break-inside: avoid; }
-  #print .p-speech div { position: relative; white-space: pre-wrap; }
-  #print .p-char { margin-left: 2.2in; text-transform: uppercase; }
-  #print .p-paren { margin-left: 1.6in; width: 2.2in; }
-  #print .p-dial { margin-left: 1in; width: 3.5in; }
-  #print .p-trans { text-align: right; text-transform: uppercase; }
-  #print .pn { position: absolute; left: -0.85in; width: 0.6in; text-align: right; }
-  #print .p-char .pn { left: -3.05in; }
-  #print .pn.r { left: auto; right: -0.6in; text-align: left; }
-  #print .p-title { height: 9.2in; break-after: page; position: relative; text-align: center; margin: 0; }
-  #print .p-title .tt { padding-top: 3in; text-transform: uppercase; }
-  #print .p-title .by { margin-top: 24pt; }
-  #print .p-title .contact { position: absolute; left: 0; bottom: 0; text-align: left; }
-  #print .p-title .draft { position: absolute; right: 0; bottom: 0; text-align: right; }
+  #print { display: block; font: 12pt/12pt "Courier New", Courier, monospace; color: #000; }
+  .p-page { position: relative; height: 10.6in; padding: 0.5in 0 0 1in; break-after: page; overflow: visible; }
+  .p-page:last-child { break-after: auto; }
+  .p-head { position: absolute; top: 0; left: 1in; right: 0; height: 0.3in; display: flex; justify-content: space-between; align-items: center; }
+  .p-stamp { font-size: 8pt; color: #666; }
+  .p-no { font: 11pt "Courier New", Courier, monospace; }
+  .p-no .circ { border-width: 1pt; }
+  .p-unit { position: relative; width: 6in; }
+  .p-unit div { position: relative; white-space: pre; }
+  .p-scene { font-weight: 700; }
+  .p-char, .p-more { margin-left: 2.2in; }
+  .p-paren { margin-left: 1.6in; }
+  .p-dial { margin-left: 1in; }
+  .p-trans { text-align: right; }
+  .pn { position: absolute; left: -0.85in; width: 0.6in; text-align: right; }
+  .p-char .pn { left: -3.05in; }
+  .pn.r { left: auto; right: -0.6in; text-align: left; }
+  .p-title { text-align: center; padding-left: 1in; }
+  .p-title .tt { padding-top: 3in; text-transform: uppercase; }
+  .p-title .by { margin-top: 24pt; }
+  .p-title .contact { position: absolute; left: 1in; bottom: 0.5in; text-align: left; white-space: pre-wrap; }
+  .p-title .draft { position: absolute; right: 0; bottom: 0.5in; text-align: right; }
 }
