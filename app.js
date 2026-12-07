@@ -1,0 +1,949 @@
+/* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
+   Plain code, no outside libraries. Everything is saved on this device as you type. */
+'use strict';
+const APP_VER = 'Ver3';            // bump with CACHE in sw.js every release
+const APP_NAME = 'ScriptWriter';
+const $ = id => document.getElementById(id);
+
+/* ---------- script elements ---------- */
+const TYPES = ['scene', 'action', 'char', 'paren', 'dial', 'trans'];
+const PLACEHOLDER = { scene: 'INT. PLACE - DAY', action: 'Action', char: 'CHARACTER', paren: '(parenthetical)', dial: 'Dialogue', trans: 'CUT TO:' };
+const NEXT_ON_ENTER = { scene: 'action', action: 'action', char: 'dial', paren: 'dial', dial: 'action', trans: 'scene' };
+const TAB_NEXT = { action: 'char', char: 'trans', trans: 'scene', scene: 'action', dial: 'paren', paren: 'dial' };
+const TAB_BACK = { action: 'scene', scene: 'trans', trans: 'char', char: 'action', dial: 'paren', paren: 'dial' };
+const UPPER = { scene: 1, char: 1, trans: 1 };
+
+/* ---------- storage (per device) ---------- */
+const ls = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} },
+  json(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
+};
+const IDX = 'scriptwriter.index', PK = id => 'scriptwriter.p.' + id, UIK = 'scriptwriter.ui';
+let index = ls.json(IDX, { current: null, list: [] });   // list of {id, name, updated}
+let ui = ls.json(UIK, { size: 1 });
+let P = null;                                            // the open script
+let els = [];                                            // one page element per block, same order as P.blocks
+let cur = 0;                                             // block with the cursor
+
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function saveIndex() { ls.set(IDX, JSON.stringify(index)); }
+function saveUI() { ls.set(UIK, JSON.stringify(ui)); }
+let saveTimer = null;
+function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
+function saveNow() {
+  clearTimeout(saveTimer);
+  if (!P) return;
+  P.updated = Date.now();
+  if (!ls.set(PK(P.id), JSON.stringify(P))) { toast('Could not save - this device is full. Use Save to file now.', 5000); return; }
+  const e = index.list.find(x => x.id === P.id);
+  if (e) { e.name = P.name; e.updated = P.updated; }
+  index.current = P.id; saveIndex();
+}
+function makeProject(name, blocks, meta) {
+  const p = Object.assign({ id: uid(), name: name || 'Untitled script', title: '', author: '', draft: '', contact: '',
+    blocks: blocks && blocks.length ? blocks : [{ t: 'scene', x: '' }], updated: Date.now() }, meta || {});
+  index.list.unshift({ id: p.id, name: p.name, updated: p.updated });
+  ls.set(PK(p.id), JSON.stringify(p));
+  return p;
+}
+function openProject(id, focusEnd) {
+  if (P) saveNow();
+  const p = ls.json(PK(id), null);
+  if (!p) { toast('That script could not be found.'); return false; }
+  P = p; index.current = id; saveIndex();
+  undoStack = []; redoStack = []; base = JSON.stringify(P.blocks);
+  $('pjname').textContent = P.name;
+  render();
+  focusBlock(focusEnd ? P.blocks.length - 1 : 0, focusEnd ? 'end' : 0, true);
+  return true;
+}
+
+/* ---------- drawing the page ---------- */
+const page = $('page');
+function makeEl(b) {
+  const w = document.createElement('div');
+  w.className = 'blk t-' + b.t;
+  const n = document.createElement('span'); n.className = 'num';
+  const r = document.createElement('span'); r.className = 'num r';
+  const ta = document.createElement('textarea');
+  ta.rows = 1; ta.value = b.x; ta.placeholder = PLACEHOLDER[b.t]; ta.spellcheck = true;
+  ta.setAttribute('autocapitalize', UPPER[b.t] ? 'characters' : 'sentences');
+  ta.addEventListener('focus', onFocus);
+  ta.addEventListener('keydown', onKey);
+  ta.addEventListener('input', onInput);
+  ta.addEventListener('paste', onPaste);
+  w.append(n, r, ta);
+  return w;
+}
+function render() {
+  page.textContent = ''; lastEl = null;
+  els = P.blocks.map(makeEl);
+  const f = document.createDocumentFragment();
+  els.forEach(e => f.appendChild(e));
+  page.appendChild(f);
+  sizeAll(); renumber(); updatePages();
+}
+const taOf = i => els[i] && els[i].lastChild;
+const idxOf = ta => els.indexOf(ta.parentNode);
+function size(ta) { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }
+function sizeAll() {
+  els.forEach(e => { e.lastChild.style.height = 'auto'; });
+  const h = els.map(e => e.lastChild.scrollHeight);
+  els.forEach((e, i) => { e.lastChild.style.height = h[i] + 'px'; });
+}
+function insertBlock(i, b) {
+  P.blocks.splice(i, 0, b);
+  const el = makeEl(b);
+  page.insertBefore(el, els[i] || null);
+  els.splice(i, 0, el);
+  size(el.lastChild);
+}
+function removeBlock(i) {
+  P.blocks.splice(i, 1);
+  els[i].remove(); els.splice(i, 1);
+  if (!P.blocks.length) insertBlock(0, { t: 'action', x: '' });
+}
+function focusBlock(i, caret, center) {
+  i = Math.max(0, Math.min(i, P.blocks.length - 1));
+  const ta = taOf(i); if (!ta) return;
+  ta.focus({ preventScroll: true });
+  const pos = caret === 'end' ? ta.value.length : (caret || 0);
+  ta.setSelectionRange(pos, pos);
+  requestAnimationFrame(centerCaret);
+}
+
+/* ---------- keep the line you are typing in the middle of the screen ---------- */
+let lastPointer = 0;
+function centerCaret() {
+  const ta = document.activeElement;
+  if (!ta || ta.tagName !== 'TEXTAREA' || !ta.closest('#page')) return;
+  const lh = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+  const rows = rowStarts(ta.value, colsOf(ta));
+  let r = 0; while (r + 1 < rows.length && rows[r + 1] <= ta.selectionStart) r++;
+  const y = ta.getBoundingClientRect().top + r * lh + lh / 2;
+  const top = $('top').getBoundingClientRect().bottom;
+  const bot = (!$('suggest').hidden ? $('suggest') : $('types')).getBoundingClientRect().top;
+  const d = y - (top + bot) / 2;
+  if (Math.abs(d) < 3) return;
+  const sc = $('scroller');
+  // a tap or click glides there; typing jumps, so the line never wobbles
+  if (Date.now() - lastPointer < 400) sc.scrollBy({ top: d, behavior: 'smooth' }); else sc.scrollTop += d;
+}
+document.addEventListener('pointerdown', () => { lastPointer = Date.now(); }, true);
+document.addEventListener('selectionchange', () => requestAnimationFrame(centerCaret));
+
+/* ---------- live numbers: speeches 1, 2, 3 ... through the whole script; scenes too ---------- */
+function numbers() {
+  let s = 0, d = 0;
+  return P.blocks.map(b => {
+    if (!b.x.trim()) return '';
+    if (b.t === 'scene') return String(++s);
+    if (b.t === 'char') return String(++d);
+    return '';
+  });
+}
+function renumber() {
+  const n = numbers();
+  P.blocks.forEach((b, i) => {
+    const a = els[i].children[0], r = els[i].children[1];
+    if (a.textContent !== n[i]) a.textContent = n[i];
+    const rr = b.t === 'scene' ? n[i] : '';
+    if (r.textContent !== rr) r.textContent = rr;
+  });
+}
+
+/* ---------- page count (an estimate, about 54 lines a page) ---------- */
+const COLS = { scene: 61, action: 61, char: 38, paren: 22, dial: 35, trans: 61 };
+function rowStarts(text, cols) {
+  const starts = [0]; let off = 0;
+  text.split('\n').forEach((s, p) => {
+    if (p > 0) starts.push(off);
+    let rs = 0;
+    while (s.length - rs > cols) {
+      let br = s.lastIndexOf(' ', rs + cols);
+      br = br <= rs ? rs + cols : br + 1;
+      starts.push(off + br); rs = br;
+    }
+    off += s.length + 1;
+  });
+  return starts;
+}
+function updatePages() {
+  let lines = 0;
+  P.blocks.forEach(b => {
+    if (!b.x.trim()) return;
+    lines += (b.t === 'dial' || b.t === 'paren') ? 0 : (b.t === 'scene' ? 2 : 1);
+    lines += rowStarts(b.x, COLS[b.t]).length;
+  });
+  const pg = lines / 54;
+  $('pages').textContent = pg < 0.1 ? '' : (pg < 10 ? pg.toFixed(1) : Math.round(pg)) + ' pp';
+}
+
+/* ---------- undo / redo (whole script snapshots) ---------- */
+let undoStack = [], redoStack = [], base = '', typingTimer = null;
+function commit() {                    // record the script as it is now as one undo step
+  clearTimeout(typingTimer);
+  const s = JSON.stringify(P.blocks);
+  if (s === base) return;
+  undoStack.push(base); if (undoStack.length > 200) undoStack.shift();
+  redoStack = []; base = s;
+}
+function undo() {
+  commit();
+  if (!undoStack.length) { toast('Nothing to undo'); return; }
+  redoStack.push(base); base = undoStack.pop(); restore();
+}
+function redo() {
+  if (!redoStack.length) { toast('Nothing to redo'); return; }
+  undoStack.push(base); base = redoStack.pop(); restore();
+}
+function restore() {
+  const at = cur;
+  P.blocks = JSON.parse(base);
+  render(); focusBlock(Math.min(at, P.blocks.length - 1), 'end'); scheduleSave();
+}
+
+/* ---------- typing ---------- */
+let allowNewline = false;
+let lastEl = null;
+function onFocus(e) {
+  const i = idxOf(e.target); if (i < 0) return;
+  // leaving a dialogue or action line: put in the full stop if you forgot it
+  if (lastEl && lastEl !== els[i]) { const k = els.indexOf(lastEl); if (k >= 0) fullStop(k); }
+  lastEl = els[i];
+  if (els[cur]) els[cur].classList.remove('focus');
+  cur = i; els[i].classList.add('focus');
+  showType(); suggest();
+}
+function changed(i) {
+  size(taOf(i)); renumber(); updatePages(); suggest(); scheduleSave();
+  clearTimeout(typingTimer); typingTimer = setTimeout(commit, 700);
+}
+function onInput(e) {
+  const ta = e.target, i = idxOf(ta); if (i < 0) return;
+  const b = P.blocks[i];
+  let v = ta.value;
+  // A new line where none is allowed is the Enter key (phone keyboards send it this way)
+  if (v.includes('\n') && !allowNewline) {
+    const pos = v.indexOf('\n');
+    ta.value = b.x = v.slice(0, pos) + v.slice(pos + 1);
+    doEnter(i, pos, pos);
+    return;
+  }
+  allowNewline = false;
+  if (e.inputType === 'insertText' && e.data && e.data.length === 1) {
+    if (b.t === 'dial' || b.t === 'action') autoCaps(ta);
+    if (b.t === 'dial' || b.t === 'action' || b.t === 'paren') checkLastWord(i, ta);
+  }
+  v = ta.value;
+  b.x = v;
+  // Typing ( at the start of an empty dialogue line makes it a parenthetical
+  if (b.t === 'dial' && v === '(') { setType(i, 'paren'); return; }
+  changed(i);
+}
+
+/* Capital letters: start of a line, after . ! or ? and a space, and "i" on its own becomes "I" */
+function autoCaps(ta) {
+  const pos = ta.selectionStart, v = ta.value, ch = v[pos - 1], before = v.slice(0, pos - 1);
+  if (/[a-z]/.test(ch) && (/^["'(\s]*$/.test(before) || (/[.!?]["')]?\s+["'(]?$/.test(before) && !/\.\.\s*$|\u2026\s*$/.test(before.replace(/[\s"'(]+$/, ''))))) {
+    ta.setRangeText(ch.toUpperCase(), pos - 1, pos, 'end');
+  } else if (/[\s.,!?;:'\u2019]/.test(ch) && /(^|[\s"(])i$/.test(before)) {
+    ta.setRangeText('I', pos - 2, pos - 1, 'preserve');
+  }
+}
+function onKey(e) {
+  const ta = e.target, i = idxOf(ta); if (i < 0) return;
+  const b = P.blocks[i], s = ta.selectionStart, en = ta.selectionEnd, v = ta.value;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+    if (k === 'y') { e.preventDefault(); redo(); return; }
+    if (k === 's') { e.preventDefault(); saveNow(); toast('Saved'); return; }
+    if (k === 'p') { e.preventDefault(); makePdf(); return; }
+    if (/^[1-6]$/.test(e.key)) { e.preventDefault(); setType(i, TYPES[+e.key - 1]); return; }
+    return;
+  }
+  if (e.key === 'Enter' && !e.isComposing) {
+    if (e.shiftKey && b.t === 'action') { allowNewline = true; return; }
+    e.preventDefault();
+    if (b.t === 'char' && v.trim() && en === v.length && acceptFirst(i)) return;
+    doEnter(i, s, en); return;
+  }
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    if (!e.shiftKey && v.trim() && acceptFirst(i)) return;
+    setType(i, e.shiftKey ? TAB_BACK[b.t] : TAB_NEXT[b.t]); return;
+  }
+  if (e.key === ')' && b.t === 'paren' && s === en && v[s] === ')') { e.preventDefault(); ta.setSelectionRange(s + 1, s + 1); return; }
+  if (e.key === 'Escape') { $('suggest').hidden = true; return; }
+  if (e.key === 'Backspace' && s === 0 && en === 0 && i > 0) { e.preventDefault(); joinUp(i); return; }
+  if (e.key === 'Delete' && s === v.length && en === s && i < P.blocks.length - 1) { e.preventDefault(); joinUp(i + 1); return; }
+  if (s !== en || e.shiftKey || e.altKey) return;
+  const cols = colsOf(ta), rows = rowStarts(v, cols);
+  if ((e.key === 'ArrowUp' && (rows.length === 1 || s < rows[1])) || (e.key === 'ArrowLeft' && s === 0)) {
+    if (i > 0) { e.preventDefault(); focusBlock(i - 1, 'end'); }
+  } else if ((e.key === 'ArrowDown' && s >= rows[rows.length - 1]) || (e.key === 'ArrowRight' && s === v.length)) {
+    if (i < P.blocks.length - 1) { e.preventDefault(); focusBlock(i + 1, 0); }
+  }
+}
+let charW = 0;
+function colsOf(ta) {
+  if (!charW) {
+    const m = document.createElement('span'); m.textContent = '0'.repeat(50);
+    m.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+    page.appendChild(m); charW = m.getBoundingClientRect().width / 50; m.remove();
+  }
+  return Math.max(1, Math.floor(ta.clientWidth / (charW || 8)));
+}
+addEventListener('resize', () => { charW = 0; if (P) sizeAll(); });
+
+function doEnter(i, s, en) {
+  commit();
+  const b = P.blocks[i], v = b.x;
+  let before = v.slice(0, s), after = v.slice(en);
+  if (b.t === 'paren' && after.trim() === ')') { before += ')'; after = ''; }   // the closing bracket was added for you
+  if (!after.trim()) {
+    const empty = !before.trim() || (b.t === 'paren' && /^\(\s*\)?$/.test(before.trim()));
+    if (empty) {                       // Enter on an empty line changes what it is instead of adding a line
+      setType(i, { action: 'char', char: 'action', dial: 'action', paren: 'dial', scene: 'action', trans: 'scene' }[b.t]);
+      return;
+    }
+    b.x = before.replace(/\s+$/, '');
+    if (b.t === 'paren') b.x = fixParen(b.x);
+    taOf(i).value = b.x; size(taOf(i));
+    insertBlock(i + 1, { t: NEXT_ON_ENTER[b.t], x: '' });
+  } else {                             // Enter in the middle splits the line
+    b.x = before; taOf(i).value = before; size(taOf(i));
+    insertBlock(i + 1, { t: b.t === 'char' ? 'dial' : b.t, x: after });
+  }
+  focusBlock(i + 1, 0);
+  renumber(); updatePages(); scheduleSave(); commit();
+}
+function fullStop(k) {
+  const b = P.blocks[k];
+  if (!b || (b.t !== 'dial' && b.t !== 'action')) return;
+  const t = b.x.replace(/\s+$/, '');
+  if (!/[A-Za-z0-9]$/.test(t)) return;          // already ends with . ! ? , - ... or a quote: leave it
+  b.x = t + '.'; taOf(k).value = b.x; size(taOf(k)); scheduleSave();
+}
+function fixParen(t) {
+  t = t.trim(); if (!t) return t;
+  if (t[0] !== '(') t = '(' + t;
+  if (t[t.length - 1] !== ')') t += ')';
+  return t;
+}
+function joinUp(i) {                   // Backspace at the start of a line joins it to the line above
+  commit();
+  const b = P.blocks[i], p = P.blocks[i - 1], pos = p.x.length;
+  p.x += b.x; taOf(i - 1).value = p.x;
+  removeBlock(i);
+  size(taOf(i - 1));
+  focusBlock(i - 1, pos);
+  renumber(); updatePages(); scheduleSave(); commit();
+}
+function setType(i, t) {
+  if (!P.blocks[i] || !t) return;
+  commit();
+  const b = P.blocks[i], ta = taOf(i), was = b.t;
+  b.t = t;
+  if (t === 'paren' && (!b.x.trim() || b.x === '(')) b.x = '()';
+  if (was === 'paren' && t !== 'paren' && /^\(\s*\)$/.test(b.x)) b.x = '';
+  ta.value = b.x;
+  els[i].className = 'blk t-' + t + (i === cur ? ' focus' : '');
+  ta.placeholder = PLACEHOLDER[t];
+  ta.setAttribute('autocapitalize', UPPER[t] ? 'characters' : 'sentences');
+  if (document.activeElement !== ta) ta.focus({ preventScroll: true });
+  const pos = t === 'paren' && b.x === '()' ? 1 : b.x.length;
+  ta.setSelectionRange(pos, pos);
+  cur = i; showType(); changed(i); commit();
+}
+function showType() {
+  const t = P.blocks[cur] && P.blocks[cur].t;
+  document.querySelectorAll('#types button').forEach(btn => btn.classList.toggle('on', btn.dataset.t === t));
+}
+function onPaste(e) {
+  const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+  if (!text || !text.includes('\n')) return;          // one line: paste normally
+  e.preventDefault();
+  const got = parseFountain(text).blocks;
+  if (!got.length) return;
+  commit();
+  const ta = e.target, i = idxOf(ta), b = P.blocks[i];
+  const before = b.x.slice(0, ta.selectionStart), after = b.x.slice(ta.selectionEnd);
+  const add = got.slice();
+  if (after.trim()) add.push({ t: b.t, x: after });
+  if (before.trim()) { b.x = before; P.blocks.splice(i + 1, 0, ...add); }
+  else P.blocks.splice(i, 1, ...add);
+  const last = i + (before.trim() ? got.length : got.length - 1);
+  render(); focusBlock(last, 'end'); scheduleSave(); commit();
+}
+
+/* element buttons: keep the keyboard open */
+document.querySelectorAll('#types button').forEach(btn => {
+  btn.addEventListener('pointerdown', e => e.preventDefault());
+  btn.addEventListener('click', () => { if (!P) return; setType(cur, btn.dataset.t); });
+});
+
+/* ---------- spelling: British English word list, plus your own words and every name in the script ---------- */
+let WORDS = null, spell = null;
+let myWords = new Set(ls.json('scriptwriter.mywords', []));
+function loadWords() {
+  if (WORDS || document.getElementById('wordsjs')) return;
+  const sc = document.createElement('script'); sc.id = 'wordsjs'; sc.src = 'words.js';
+  sc.onload = () => { WORDS = new Map(); (self.WORDLIST || '').split('\n').forEach((w, k) => { if (!WORDS.has(w)) WORDS.set(w, k); }); self.WORDLIST = null; };
+  sc.onerror = () => sc.remove();
+  document.body.appendChild(sc);
+}
+function scriptNames() {
+  const set = new Set();
+  P.blocks.forEach(b => { if (b.t === 'char' || b.t === 'scene') b.x.toLowerCase().split(/[^a-z'\u2019-]+/).forEach(w => w && set.add(w.replace(/'s$/, ''))); });
+  return set;
+}
+function knownWord(w, names) {
+  const l = w.toLowerCase().replace(/\u2019/g, "'");
+  if (WORDS.has(l) || myWords.has(l) || names.has(l) || names.has(l.replace(/'s$/, ''))) return true;
+  if (l.includes('-')) return l.split('-').every(p => !p || knownWord(p, names));
+  return false;
+}
+const ALPH = "abcdefghijklmnopqrstuvwxyz'";
+function edits1(w) {
+  const out = new Set();
+  for (let i = 0; i <= w.length; i++) {
+    const a = w.slice(0, i), b = w.slice(i);
+    if (b) out.add(a + b.slice(1));
+    if (b.length > 1) out.add(a + b[1] + b[0] + b.slice(2));
+    for (const c of ALPH) { if (b) out.add(a + c + b.slice(1)); out.add(a + c + b); }
+  }
+  return out;
+}
+function spellCandidates(word) {
+  const l = word.toLowerCase().replace(/\u2019/g, "'"), rank = w => WORDS.get(w);
+  const e1 = edits1(l);
+  let c = [...e1].filter(w => WORDS.has(w)).sort((a, b) => rank(a) - rank(b));
+  if (c.length < 2 && l.length <= 10) {           // two letters out: only when one letter finds little
+    const more = new Set();
+    e1.forEach(x => edits1(x).forEach(y => { if (WORDS.has(y) && !c.includes(y)) more.add(y); }));
+    c = c.concat([...more].sort((a, b) => rank(a) - rank(b)));
+  }
+  c = c.filter(w => w !== l).slice(0, 4);
+  if (word === word.toUpperCase() && word.length > 1) return c.map(w => w.toUpperCase());
+  if (/^[A-Z]/.test(word)) return c.map(w => w[0].toUpperCase() + w.slice(1));
+  return c;
+}
+function checkLastWord(i, ta) {                   // called when a word has just been finished
+  if (!WORDS) { loadWords(); return; }
+  const pos = ta.selectionStart, v = ta.value, ch = v[pos - 1];
+  if (/[A-Za-z'\u2019-]/.test(ch)) return;
+  const m = v.slice(0, pos - 1).match(/[A-Za-z][A-Za-z'\u2019-]*$/);
+  if (!m) return;
+  const word = m[0].replace(/['\u2019-]+$/, '');
+  const start = pos - 1 - m[0].length;
+  if (word.length < 2 || knownWord(word, scriptNames())) { if (spell && spell.i === i) spell = null; return; }
+  spell = { i, s: start, word, c: spellCandidates(word) };
+}
+function useSpelling(s) {
+  const sp = spell; if (!sp) return;
+  if (s.add) {
+    myWords.add(sp.word.toLowerCase()); ls.set('scriptwriter.mywords', JSON.stringify([...myWords]));
+    toast('Added "' + sp.word + '" to your words'); spell = null; suggest(); return;
+  }
+  commit();
+  const b = P.blocks[sp.i], ta = taOf(sp.i);
+  let at = b.x.slice(sp.s, sp.s + sp.word.length) === sp.word ? sp.s : b.x.lastIndexOf(sp.word);
+  if (at < 0) { spell = null; suggest(); return; }
+  const caret = ta.selectionStart, d = s.fix.length - sp.word.length;
+  b.x = b.x.slice(0, at) + s.fix + b.x.slice(at + sp.word.length);
+  ta.value = b.x;
+  const np = caret > at ? caret + d : caret;
+  ta.setSelectionRange(np, np);
+  spell = null; changed(sp.i); commit();
+}
+
+/* ---------- suggestions: character names, INT./EXT., places, DAY/NIGHT, transitions ---------- */
+const baseName = n => n.toUpperCase().replace(/\s*\(.*$/, '').replace(/\s*\^$/, '').trim();
+function suggestionsFor(i) {
+  const b = P.blocks[i]; if (!b) return [];
+  if (spell && spell.i === i && (b.t === 'dial' || b.t === 'action' || b.t === 'paren')) {
+    return [{ note: spell.word + ' ?' }].concat(spell.c.map(w => ({ fix: w })), [{ add: spell.word }]);
+  }
+  const v = b.x.toUpperCase().replace(/^\s+/, '');
+  if (b.t === 'char') {
+    const order = [];                 // most recent speakers first; the one before the last speaker leads
+    for (let k = i - 1; k >= 0; k--) {
+      const c = P.blocks[k]; if (c.t !== 'char' || !c.x.trim()) continue;
+      const n = baseName(c.x); if (!order.includes(n)) order.push(n);
+    }
+    if (order.length > 1) order.splice(0, 2, order[1], order[0]);
+    P.blocks.forEach((c, k) => { if (k !== i && c.t === 'char' && c.x.trim()) { const n = baseName(c.x); if (!order.includes(n)) order.push(n); } });
+    const nm = baseName(v);
+    if (v && order.includes(nm) && v === nm) return [nm + ' (V.O.)', nm + ' (O.S.)', nm + " (CONT'D)"].map(x => ({ x, go: 'dial', ext: true }));
+    return order.filter(n => n.startsWith(v) && n !== v).slice(0, 8).map(x => ({ x, go: 'dial' }));
+  }
+  if (b.t === 'scene') {
+    if (!v) return ['INT. ', 'EXT. ', 'INT./EXT. '].map(x => ({ x }));
+    const m = v.match(/^(INT\.\/EXT\.|INT\/EXT\.?|I\/E\.?|INT\.|EXT\.|EST\.)\s*(.*)$/);
+    if (!m) return [];
+    const rest = m[2];
+    if (rest.includes(' - ')) {
+      const [place, time] = [rest.slice(0, rest.lastIndexOf(' - ')), rest.slice(rest.lastIndexOf(' - ') + 3)];
+      return ['DAY', 'NIGHT', 'CONTINUOUS', 'LATER', 'MORNING', 'EVENING'].filter(t => t.startsWith(time) && t !== time)
+        .map(t => ({ x: m[1] + ' ' + place + ' - ' + t, go: 'action' }));
+    }
+    const places = [];
+    P.blocks.forEach((c, k) => {
+      if (k === i || c.t !== 'scene') return;
+      const mm = c.x.toUpperCase().match(/^(?:INT\.\/EXT\.|INT\/EXT\.?|I\/E\.?|INT\.|EXT\.|EST\.)\s*(.*?)(?:\s+-\s+.*)?$/);
+      if (mm && mm[1] && !places.includes(mm[1])) places.push(mm[1]);
+    });
+    const out = places.filter(p => p.startsWith(rest) && p !== rest).slice(0, 6).map(p => ({ x: m[1] + ' ' + p + ' - ' }));
+    if (rest) ['DAY', 'NIGHT'].forEach(t => out.push({ x: m[1] + ' ' + rest.trim() + ' - ' + t, go: 'action' }));
+    return out;
+  }
+  if (b.t === 'trans') {
+    return ['CUT TO:', 'DISSOLVE TO:', 'FADE OUT.', 'FADE IN:', 'SMASH CUT TO:', 'MATCH CUT TO:', 'FADE TO BLACK.']
+      .filter(t => t.startsWith(v) && t !== v).map(x => ({ x, go: 'scene' }));
+  }
+  return [];
+}
+let sugg = [];
+function suggest() {
+  const box = $('suggest');
+  sugg = document.activeElement && document.activeElement.tagName === 'TEXTAREA' ? suggestionsFor(cur) : [];
+  if (!sugg.length) { box.hidden = true; return; }
+  box.textContent = '';
+  sugg.forEach((s, k) => {
+    if (s.note) { const n = document.createElement('span'); n.className = 'note'; n.textContent = s.note; box.appendChild(n); return; }
+    const btn = document.createElement('button');
+    btn.textContent = s.add ? 'Add "' + s.add + '"' : (s.fix || s.x.trim());
+    if (s.fix) btn.className = 'fix';
+    if (s.add) btn.className = 'add';
+    btn.addEventListener('pointerdown', e => e.preventDefault());
+    btn.addEventListener('click', () => useSuggestion(cur, k));
+    box.appendChild(btn);
+  });
+  box.hidden = false;
+}
+function useSuggestion(i, k) {
+  const s = sugg[k]; if (!s) return;
+  if (s.fix || s.add) { useSpelling(s); return; }
+  commit();
+  const b = P.blocks[i]; b.x = s.x; taOf(i).value = s.x;
+  if (s.go) {
+    changed(i);
+    // jump on to the next line (dialogue after a name, action after a heading)
+    if (P.blocks[i + 1] && !P.blocks[i + 1].x && P.blocks[i + 1].t === s.go) focusBlock(i + 1, 0);
+    else { insertBlock(i + 1, { t: s.go, x: '' }); focusBlock(i + 1, 0); renumber(); }
+    showType(); suggest();
+  } else {
+    focusBlock(i, 'end'); changed(i);
+  }
+  scheduleSave(); commit();
+}
+function acceptFirst(i) {
+  const s = suggestionsFor(i);
+  const v = P.blocks[i].x.toUpperCase().trim();
+  if (!s.length || !s[0].x || s[0].ext || !s[0].x.startsWith(v) || s[0].x === v) return false;
+  sugg = s; useSuggestion(i, 0); return true;
+}
+document.addEventListener('focusout', () => setTimeout(() => {
+  if (!document.activeElement || document.activeElement.tagName !== 'TEXTAREA') $('suggest').hidden = true;
+}, 120));
+
+/* tapping the empty page below the last line puts the cursor there */
+$('scroller').addEventListener('click', e => {
+  if (e.target === page || e.target.id === 'scroller') {
+    const last = P.blocks.length - 1;
+    const r = els[last].getBoundingClientRect();
+    if (e.clientY > r.bottom) focusBlock(last, 'end');
+  }
+});
+
+/* ---------- top bar ---------- */
+function closeSheets() { $('menu').hidden = true; $('scenes').hidden = true; }
+$('more').onclick = () => { const h = $('menu').hidden; closeSheets(); $('menu').hidden = !h; $('update-msg').textContent = ''; };
+$('scenesbtn').onclick = () => {
+  const box = $('scenes'), h = box.hidden; closeSheets(); if (!h) return;
+  box.textContent = '';
+  const n = numbers(); let any = false;
+  P.blocks.forEach((b, i) => {
+    if (b.t !== 'scene' || !b.x.trim()) return;
+    any = true;
+    const btn = document.createElement('button');
+    btn.innerHTML = '<b>' + n[i] + '</b><span>' + esc(b.x.toUpperCase()) + '</span>';
+    btn.onclick = () => { closeSheets(); focusBlock(i, 'end', true); };
+    box.appendChild(btn);
+  });
+  if (!any) box.innerHTML = '<div class="empty">No scenes yet.</div>';
+  box.hidden = false;
+};
+$('undo').addEventListener('pointerdown', e => e.preventDefault());
+$('redo').addEventListener('pointerdown', e => e.preventDefault());
+$('undo').onclick = undo;
+$('redo').onclick = redo;
+$('pdf').onclick = () => { closeSheets(); makePdf(); };
+$('pjname').onclick = renameCurrent;
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('.sheet') && !e.target.closest('#more') && !e.target.closest('#scenesbtn')) closeSheets();
+});
+
+/* ---------- pop-up panel ---------- */
+function panel(html, buttons) {
+  $('panel-body').innerHTML = html;
+  const bb = $('panel-buttons'); bb.textContent = '';
+  (buttons || [{ label: 'Close' }]).forEach(b => {
+    const btn = document.createElement('button');
+    btn.className = 'pill ' + (b.cls || 'light'); btn.textContent = b.label;
+    btn.onclick = () => { if (b.fn && b.fn() === false) return; $('panel').hidden = true; };
+    bb.appendChild(btn);
+  });
+  $('panel').hidden = false;
+}
+function ask(text, yes, fn) {
+  panel('<p>' + text + '</p>', [{ label: 'No', cls: '' }, { label: yes || 'Yes', cls: 'danger', fn }]);
+}
+function promptName(title, value, fn) {
+  panel('<h3>' + title + '</h3><input id="pn-in" value="' + esc(value || '') + '">',
+    [{ label: 'Cancel', cls: '' }, { label: 'OK', cls: 'accent', fn: () => fn($('pn-in').value.trim() || value) }]);
+  const inp = $('pn-in'); inp.focus(); inp.select();
+  inp.onkeydown = e => { if (e.key === 'Enter') $('panel-buttons').lastChild.click(); };
+}
+let toastTimer = null;
+function toast(t, ms) {
+  let el = $('toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+  el.textContent = t; el.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, ms || 1800);
+}
+
+/* ---------- scripts (projects) ---------- */
+function renameCurrent() {
+  promptName('Script name', P.name, v => { P.name = v; $('pjname').textContent = v; saveNow(); });
+}
+function newScript() {
+  closeSheets();
+  promptName('New script', 'Untitled script', v => { saveNow(); const p = makeProject(v); saveIndex(); openProject(p.id); });
+}
+function showScripts() {
+  closeSheets(); saveNow();
+  const rows = index.list.slice().sort((a, b) => b.updated - a.updated).map(e =>
+    '<div class="pjrow' + (P && e.id === P.id ? ' cur' : '') + '"><button class="open" data-id="' + e.id + '">' + esc(e.name) +
+    '<small>' + new Date(e.updated).toLocaleString() + '</small></button>' +
+    '<button class="pill" data-ren="' + e.id + '">Rename</button><button class="pill danger" data-del="' + e.id + '">Delete</button></div>').join('');
+  panel('<h3>Scripts on this device</h3>' + (rows || '<p>None yet.</p>'),
+    [{ label: 'New script', cls: '', fn: () => { setTimeout(newScript, 0); } }, { label: 'Close' }]);
+  const body = $('panel-body');
+  body.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { $('panel').hidden = true; openProject(b.dataset.id); });
+  body.querySelectorAll('[data-ren]').forEach(b => b.onclick = () => {
+    const e = index.list.find(x => x.id === b.dataset.ren);
+    promptName('Rename script', e.name, v => {
+      if (P && P.id === e.id) { P.name = v; $('pjname').textContent = v; saveNow(); }
+      else { const p = ls.json(PK(e.id), null); if (p) { p.name = v; ls.set(PK(e.id), JSON.stringify(p)); } e.name = v; saveIndex(); }
+      setTimeout(showScripts, 0);
+    });
+  });
+  body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    const e = index.list.find(x => x.id === b.dataset.del);
+    ask('Delete "' + esc(e.name) + '" from this device? This cannot be undone. Save it to a file first if you might want it.', 'Delete', () => {
+      ls.del(PK(e.id));
+      index.list = index.list.filter(x => x.id !== e.id); saveIndex();
+      if (P && P.id === e.id) { P = null; startup(); }
+      setTimeout(showScripts, 0);
+    });
+  });
+}
+$('m-projects').onclick = showScripts;
+$('m-new').onclick = newScript;
+
+$('m-title').onclick = () => {
+  closeSheets();
+  panel('<h3>Title page</h3><p style="color:#aaa;font-size:13px">Shown on the first page of the PDF when there is a title.</p>' +
+    '<label>Title</label><input id="tp-title" value="' + esc(P.title) + '">' +
+    '<label>Written by</label><input id="tp-author" value="' + esc(P.author) + '">' +
+    '<label>Draft (e.g. First draft)</label><input id="tp-draft" value="' + esc(P.draft) + '">' +
+    '<label>Contact</label><textarea id="tp-contact" rows="3">' + esc(P.contact) + '</textarea>',
+    [{ label: 'Cancel', cls: '' }, { label: 'Save', cls: 'accent', fn: () => {
+      P.title = $('tp-title').value.trim(); P.author = $('tp-author').value.trim();
+      P.draft = $('tp-draft').value.trim(); P.contact = $('tp-contact').value.trim(); saveNow();
+    } }]);
+};
+$('m-size').onclick = () => {
+  ui.size = ((ui.size || 0) + 1) % 3; saveUI(); applySize(); sizeAll();
+  toast(['Small', 'Medium', 'Large'][ui.size] + ' text');
+};
+function applySize() { document.body.classList.remove('size0', 'size1', 'size2'); document.body.classList.add('size' + (ui.size || 0)); charW = 0; }
+
+/* ---------- files: Fountain (plain text screenplay) and Final Draft (.fdx) ---------- */
+function fileName(ext) { return ((P.title || P.name).replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'script') + ext; }
+async function giveFile(name, text, mime) {
+  const file = new File([text], name, { type: mime });
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const SCENE_START = /^(INT|EXT|EST|INT\.?\/EXT|INT\/EXT|I\/E)[\.\s]/i;
+function toFountain() {
+  const out = [];
+  if (P.title) {
+    out.push('Title: ' + P.title);
+    if (P.author) out.push('Credit: Written by', 'Author: ' + P.author);
+    if (P.draft) out.push('Draft date: ' + P.draft);
+    if (P.contact) out.push('Contact:', ...P.contact.split('\n').map(l => '    ' + l));
+    out.push('');
+  }
+  P.blocks.forEach(b => {
+    const x = b.x.replace(/\s+$/, ''); if (!x.trim()) return;
+    if (b.t === 'scene') { const u = x.toUpperCase(); out.push('', SCENE_START.test(u) ? u : '.' + u); }
+    else if (b.t === 'action') { const caps = x === x.toUpperCase() && /[A-Z]/.test(x); out.push('', (caps || SCENE_START.test(x) || /^[.>@!#=~]/.test(x) ? '!' : '') + x); }
+    else if (b.t === 'char') { const u = x.toUpperCase(); out.push('', /[A-Z]/.test(u) ? u : '@' + u); }
+    else if (b.t === 'paren') out.push(fixParen(x));
+    else if (b.t === 'dial') out.push(x.split('\n').map(l => l.trim() ? l : '  ').join('\n'));
+    else if (b.t === 'trans') { const u = x.toUpperCase(); out.push('', /TO:$/.test(u) ? u : '> ' + u); }
+  });
+  return out.join('\n').replace(/^\n+/, '') + '\n';
+}
+function parseFountain(text) {
+  text = text.replace(/\r\n?/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\[\[[\s\S]*?\]\]/g, '');
+  const lines = text.split('\n'), meta = {}, blocks = [];
+  let i = 0;
+  if (/^[A-Za-z][A-Za-z ]*:/.test(lines[0] || '') && !SCENE_START.test(lines[0])) {   // title page
+    let key = null;
+    for (; i < lines.length && lines[i].trim(); i++) {
+      const m = lines[i].match(/^([A-Za-z][A-Za-z ]*):\s*(.*)$/);
+      if (m && !/^\s/.test(lines[i])) { key = m[1].toLowerCase(); meta[key] = m[2].trim(); }
+      else if (key) meta[key] = (meta[key] ? meta[key] + '\n' : '') + lines[i].trim();
+    }
+  }
+  const blank = k => k < 0 || k >= lines.length || !lines[k].trim();
+  while (i < lines.length) {
+    const t = lines[i].trim();
+    if (!t || /^#/.test(t) || /^=(?!==)/.test(t) || /^===+$/.test(t)) { i++; continue; }
+    const pb = blank(i - 1), nb = blank(i + 1);
+    if (pb && (/^\.[^.]/.test(t) || SCENE_START.test(t))) {
+      blocks.push({ t: 'scene', x: t.replace(/^\./, '').replace(/\s*#[^#]*#\s*$/, '') }); i++; continue;
+    }
+    if (pb && nb && ((/TO:$/.test(t) && t === t.toUpperCase()) || (/^>/.test(t) && !/<$/.test(t)))) {
+      blocks.push({ t: 'trans', x: t.replace(/^>\s*/, '') }); i++; continue;
+    }
+    if (pb && !nb && !/^!/.test(t) && (/^@/.test(t) || (t === t.toUpperCase() && /[A-Z]/.test(t)))) {
+      blocks.push({ t: 'char', x: t.replace(/^@/, '').replace(/\s*\^$/, '') }); i++;
+      while (i < lines.length && (lines[i].trim() || lines[i] === '  ')) {
+        const l = lines[i].trim();
+        if (/^\(.*\)$/.test(l)) blocks.push({ t: 'paren', x: l });
+        else {
+          const last = blocks[blocks.length - 1];
+          if (last.t === 'dial') last.x += '\n' + l; else blocks.push({ t: 'dial', x: l });
+        }
+        i++;
+      }
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim()) { para.push(lines[i].replace(/^!/, '').replace(/^\s*>\s*(.*?)\s*<\s*$/, '$1')); i++; }
+    blocks.push({ t: 'action', x: para.join('\n') });
+  }
+  return { meta, blocks };
+}
+function parseFDX(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.querySelector('parsererror')) throw new Error('bad fdx');
+  const content = [...doc.documentElement.children].find(c => c.tagName === 'Content');
+  if (!content) throw new Error('no content');
+  const map = { 'Scene Heading': 'scene', 'Action': 'action', 'General': 'action', 'Character': 'char', 'Parenthetical': 'paren',
+    'Dialogue': 'dial', 'Transition': 'trans', 'Shot': 'action' };
+  const blocks = [];
+  [...content.getElementsByTagName('Paragraph')].filter(p => !p.getElementsByTagName('Paragraph').length).forEach(p => {
+    const x = [...p.getElementsByTagName('Text')].map(t => t.textContent).join('');
+    if (!x.trim()) return;
+    blocks.push({ t: map[p.getAttribute('Type')] || 'action', x });
+  });
+  let title = '';
+  const tp = doc.getElementsByTagName('TitlePage')[0];
+  if (tp) { const first = [...tp.getElementsByTagName('Text')].map(t => t.textContent.trim()).find(Boolean); if (first) title = first; }
+  return { meta: { title }, blocks };
+}
+function toFDX() {
+  const x = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const T = { scene: 'Scene Heading', action: 'Action', char: 'Character', paren: 'Parenthetical', dial: 'Dialogue', trans: 'Transition' };
+  const paras = [];
+  P.blocks.forEach(b => {
+    if (!b.x.trim()) return;
+    const txt = UPPER[b.t] ? b.x.toUpperCase() : (b.t === 'paren' ? fixParen(b.x) : b.x);
+    txt.split('\n').filter(l => l.trim()).forEach(l => paras.push('    <Paragraph Type="' + T[b.t] + '">\n      <Text>' + x(l) + '</Text>\n    </Paragraph>'));
+  });
+  const tp = P.title ? '  <TitlePage>\n    <Content>\n' + [P.title.toUpperCase(), '', 'Written by', P.author, '', P.draft, P.contact].filter(v => v != null)
+    .join('\n').split('\n').map(l => '      <Paragraph Alignment="Center">\n        <Text>' + x(l) + '</Text>\n      </Paragraph>').join('\n') +
+    '\n    </Content>\n  </TitlePage>\n' : '';
+  return '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>\n<FinalDraft DocumentType="Script" Template="No" Version="5">\n  <Content>\n' +
+    paras.join('\n') + '\n  </Content>\n' + tp + '</FinalDraft>\n';
+}
+$('m-savefile').onclick = () => { closeSheets(); saveNow(); giveFile(fileName('.fountain'), toFountain(), 'text/plain'); };
+$('m-fdx').onclick = () => { closeSheets(); saveNow(); giveFile(fileName('.fdx'), toFDX(), 'application/xml'); };
+$('m-openfile').onclick = () => { closeSheets(); $('filein').value = ''; $('filein').click(); };
+$('filein').onchange = async () => {
+  const f = $('filein').files[0]; if (!f) return;
+  const text = await f.text();
+  let got;
+  try { got = /\.fdx$/i.test(f.name) || /<FinalDraft/.test(text.slice(0, 500)) ? parseFDX(text) : parseFountain(text); }
+  catch (e) { toast('Could not read that file.', 3000); return; }
+  if (!got.blocks.length) { toast('No script found in that file.', 3000); return; }
+  const m = got.meta;
+  const name = m.title || f.name.replace(/\.[^.]+$/, '');
+  saveNow();
+  const p = makeProject(name, got.blocks, { title: m.title || '', author: m.author || m.authors || '', draft: m['draft date'] || '', contact: m.contact || '' });
+  saveIndex(); openProject(p.id);
+  toast('Opened as a new script: ' + name, 3000);
+};
+
+/* ---------- PDF (print, then Save as PDF) ---------- */
+function makePdf() {
+  saveNow();
+  const n = numbers(), parts = [];
+  if (P.title) {
+    parts.push('<div class="p-title"><div class="tt">' + esc(P.title) + '</div>' +
+      (P.author ? '<div class="by">Written by</div><div class="by" style="margin-top:12pt">' + esc(P.author) + '</div>' : '') +
+      '<div class="contact">' + esc(P.contact) + '</div><div class="draft">' + esc(P.draft) + '</div></div>');
+  }
+  let speech = null;
+  const flush = () => { if (speech) { parts.push('<div class="p-speech">' + speech.join('') + '</div>'); speech = null; } };
+  P.blocks.forEach((b, i) => {
+    if (!b.x.trim()) return;
+    let txt = esc(UPPER[b.t] ? b.x.toUpperCase() : (b.t === 'paren' ? fixParen(b.x) : b.x));
+    if (b.t === 'char') {
+      flush();
+      speech = ['<div class="p-char"><span class="pn">' + n[i] + '</span>' + txt + '</div>'];
+    } else if ((b.t === 'dial' || b.t === 'paren') && speech) {
+      speech.push('<div class="p-' + b.t + '">' + txt + '</div>');
+    } else {
+      flush();
+      const nums = b.t === 'scene' ? '<span class="pn">' + n[i] + '</span><span class="pn r">' + n[i] + '</span>' : '';
+      parts.push('<div class="p-' + b.t + '">' + nums + txt + '</div>');
+    }
+  });
+  flush();
+  $('print').innerHTML = parts.join('');
+  const stamp = new Date().toLocaleString([], { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const css = s => '"' + String(s).replace(/["\\]/g, '\\$&').replace(/\n/g, ' ') + '"';
+  $('printhead').textContent = '@media print { @page { @top-left { content: ' + css((P.title || P.name) + '  ·  ' + stamp) +
+    '; font: 9pt "Courier New", monospace; } @top-right { content: counter(page) "."; font: 12pt "Courier New", monospace; } }' +
+    (P.title ? ' @page :first { @top-left { content: none; } @top-right { content: none; } } }' : ' }');
+  const oldTitle = document.title;
+  document.title = fileName('').trim() + ' ' + stamp.replace(/[/:]/g, '-').replace(/,/g, '');
+  setTimeout(() => { window.print(); document.title = oldTitle; }, 50);
+}
+
+/* ---------- how to use, licence ---------- */
+const HOW = `Typing
+- Enter moves on: Scene heading > Action > ... ; Character > Dialogue > Action.
+- Enter on an empty line changes it instead: empty Action becomes Character, empty Character or Dialogue becomes Action.
+- Tab changes the line you are on: Action > Character > Transition > Scene. In dialogue, Tab switches Dialogue / (Parenthetical).
+- Type ( at the start of dialogue for a parenthetical.
+- Shift+Enter makes a new line inside Action.
+- Backspace at the start of a line joins it to the line above.
+- On a phone or iPad, use the buttons along the bottom to change a line.
+- Keyboard: Ctrl+1 to Ctrl+6 = Scene, Action, Character, Paren, Dialogue, Trans. Ctrl+Z undo, Ctrl+Y redo, Ctrl+P PDF.
+
+Suggestions
+- Character names you have used pop up above the buttons. Tap one, or press Enter or Tab to take the yellow one.
+- Scene headings offer INT. / EXT., places you have used, and DAY / NIGHT.
+
+Spelling and capitals
+- When you finish a word that is not in the British dictionary, fixes pop up above the buttons (the most likely first). Tap one to swap it in.
+- Add puts the word in your own word list on this device, so it is not flagged again. Character names and places in scene headings are never flagged.
+- Leave a dialogue or action line without a full stop and one is put in for you (not if it already ends with . ! ? , - ... or a quote).
+- Dialogue and action get a capital letter at the start and after . ! or ? (not after ...), and i on its own becomes I.
+
+Numbers
+- Every speech is numbered 1, 2, 3 ... through the whole script. Scenes are numbered too.
+- They update by themselves as you write. You never renumber anything.
+- If the script changes after you loaded it into Lined Script, make a new PDF and load that.
+
+Saving
+- Everything saves on this device as you type.
+- Save to file makes a .fountain file (plain text screenplay) to back up or move to another device. Open from file reads .fountain, .txt and Final Draft .fdx.
+- Export for Final Draft makes an .fdx file.
+- PDF opens the print window: choose Save as PDF. The date and time are on every page.`;
+const TERMS = `ScriptWriter licence
+
+Copyright (c) 2026 John Stockton (GitHub: johnstocktonnudge-glitch). All rights reserved except as stated here.
+
+1. Free to use. You may use ScriptWriter for any purpose, personal or commercial, including on paid film, video or other client work, free of charge.
+
+2. Not for sale. You may not sell, resell, rent, lease or sublicense ScriptWriter, or any copy or modified version of it. You may not put it inside anything you charge for (an app store listing, a paid bundle, a paid course or a subscription). Using it while you work for paying clients is fine. Charging for the app itself is not.
+
+3. Sharing. You may share a link to ScriptWriter, or pass on an unmodified copy, free of charge, as long as this licence and the copyright notice stay with it.
+
+4. Changes. You may change a copy for your own use. You may not publish or distribute changed versions without written permission.
+
+5. Ownership. John Stockton owns ScriptWriter, its name, its icons and its design. This licence does not transfer ownership or any other right to you. You may not claim it as your own, remove the notices, or register or claim ownership of it or its name.
+
+6. No warranty. ScriptWriter is provided "as is", with no promise that it will work, be error free, or keep your data safe. You download and use ScriptWriter entirely at your own risk. To the fullest extent the law allows, the owner is not liable for any loss or damage of any kind from downloading, installing or using it, including damage to or problems with your phone, tablet, computer, other equipment or files, and lost scripts, data, time or money. Nothing here limits any liability that the law does not allow to be limited. Back up your work with Save to file.
+
+7. Privacy. Your scripts stay on your own device. The app collects nothing. When online it loads its own files and checks for updates.
+
+8. Other people's code and data. The code in this app was written for it and has no outside libraries. The spelling word list (words.js) is made from the SCOWL en_GB Hunspell dictionary by Kevin Atkinson (wordlist.sourceforge.net, free licence, notices kept), put in order of use with FrequencyWords by Hermit Dave (OpenSubtitles 2018, CC BY-SA 4.0). That word list file stays under those terms; this licence covers ScriptWriter itself.
+
+9. Ending. If you break these terms, your permission to use ScriptWriter ends. This licence is governed by the law of England and Wales.`;
+$('m-how').onclick = () => { closeSheets(); panel('<h3>How to use</h3><pre>' + esc(HOW) + '</pre>'); };
+$('m-about').onclick = () => { closeSheets(); panel('<pre>' + esc(APP_NAME + ' ' + APP_VER + '\n\n' + TERMS) + '</pre>'); };
+
+/* ---------- updates ---------- */
+$('ver').textContent = APP_NAME + ' ' + APP_VER;
+$('m-update').onclick = async () => {
+  const m = $('update-msg');
+  m.textContent = 'Checking...';
+  try {
+    const r = await fetch('app.js?nocache=' + Date.now(), { cache: 'no-store' });
+    const found = (await r.text()).match(/APP_VER\s*=\s*'([^']+)'/);
+    if (!found || found[1] === APP_VER) { m.textContent = 'Up to date (' + APP_VER + ')'; return; }
+    saveNow();
+    m.textContent = 'Downloading ' + found[1] + '...';
+    // The service worker fetches the new version as a whole; the saved copy stays until it has fully arrived.
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (!reg) { location.replace(location.pathname + '?v=' + encodeURIComponent(found[1]) + '&t=' + Date.now()); return; }
+    const oldActive = reg.active;
+    const done = new Promise((res, rej) => {
+      navigator.serviceWorker.addEventListener('controllerchange', () => res(), { once: true });
+      const poll = setInterval(() => { if (reg.active && reg.active !== oldActive && reg.active.state === 'activated') { clearInterval(poll); res(); } }, 300);
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        if (w) w.addEventListener('statechange', () => { if (w.state === 'redundant' && reg.active === oldActive) rej(new Error('install failed')); });
+      });
+      setTimeout(() => rej(new Error('timeout')), 60000);
+    });
+    try { await reg.update(); await done; }
+    catch (e) { m.textContent = 'Download failed - still on ' + APP_VER + '. Try again with a better signal.'; return; }
+    location.replace(location.pathname + '?v=' + encodeURIComponent(found[1]) + '&t=' + Date.now());
+  } catch (e) { m.textContent = 'Cannot check (offline?)'; }
+};
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+/* ---------- on-screen keyboard: keep the buttons above it (iPhone / iPad) ---------- */
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  const kb = () => document.body.style.setProperty('--kb', Math.max(0, window.innerHeight - vv.height - vv.offsetTop) + 'px');
+  vv.addEventListener('resize', kb); vv.addEventListener('scroll', kb);
+}
+addEventListener('pagehide', saveNow);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
+
+/* ---------- start ---------- */
+function startup() {
+  index.list = index.list.filter(e => ls.get(PK(e.id)));
+  let id = index.current && index.list.find(e => e.id === index.current) ? index.current : (index.list[0] && index.list[0].id);
+  if (!id) { id = makeProject('Untitled script').id; }
+  saveIndex();
+  openProject(id, true);
+}
+applySize();
+startup();
+setTimeout(loadWords, 800);

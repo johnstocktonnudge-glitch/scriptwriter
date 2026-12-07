@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#2b2b2b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ScriptWriter">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>ScriptWriter</title>
+</head>
+<body>
+
+<!-- Top bar: often-used buttons big and on top, the rest in the ... menu -->
+<header id="top">
+  <button id="scenesbtn" class="pill">Scenes</button>
+  <span id="pjname" class="grow"></span>
+  <span id="pages"></span>
+  <button id="undo" class="pill" aria-label="Undo">&#8630;</button>
+  <button id="redo" class="pill" aria-label="Redo">&#8631;</button>
+  <button id="pdf" class="pill accent">PDF</button>
+  <button id="more" class="pill" aria-label="More">&#8943;</button>
+</header>
+
+<div id="menu" class="sheet" hidden>
+  <button id="m-projects" class="pill">Scripts</button>
+  <button id="m-new" class="pill">New script</button>
+  <button id="m-title" class="pill">Title page</button>
+  <button id="m-savefile" class="pill">Save to file (.fountain)</button>
+  <button id="m-openfile" class="pill">Open from file</button>
+  <button id="m-fdx" class="pill">Export for Final Draft (.fdx)</button>
+  <button id="m-size" class="pill">Text size</button>
+  <button id="m-how" class="pill">How to use</button>
+  <button id="m-update" class="pill">Check for updates</button>
+  <div id="update-msg"></div>
+  <button id="m-about" class="pill">About and licence</button>
+  <div id="ver"></div>
+</div>
+
+<!-- Scene list -->
+<div id="scenes" class="sheet" hidden></div>
+
+<!-- The script page -->
+<main id="scroller">
+  <div id="page"></div>
+</main>
+
+<!-- Suggestions (character names, INT./EXT., DAY/NIGHT) -->
+<div id="suggest" hidden></div>
+
+<!-- Element buttons: show and change the type of the line you are on -->
+<nav id="types">
+  <button data-t="scene">Scene</button>
+  <button data-t="action">Action</button>
+  <button data-t="char"><span class="l">Character</span><span class="s">Char</span></button>
+  <button data-t="paren">( )</button>
+  <button data-t="dial"><span class="l">Dialogue</span><span class="s">Dial</span></button>
+  <button data-t="trans">Trans</button>
+</nav>
+
+<!-- Pop-up panels -->
+<div id="panel" hidden>
+  <div id="panel-box">
+    <div id="panel-body"></div>
+    <div id="panel-buttons"></div>
+  </div>
+</div>
+
+<input type="file" id="filein" accept=".fountain,.txt,.fdx,text/plain" hidden>
+
+<!-- Built only when printing / making the PDF -->
+<div id="print"></div>
+<style id="printhead"></style>
+
+<script src="app.js"></script>
+</body>
+</html>
