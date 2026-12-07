@@ -238,3 +238,18 @@ body.fs #top, body.fs #hltools { display: none !important; }
 #fsbar { position: fixed; z-index: 22; top: max(6px, env(safe-area-inset-top)); right: 6px; display: flex; gap: 6px; opacity: .85; }
 #fsbar .pill { padding: 7px 11px; font-size: 13px; background: rgba(40,40,40,.85); }
 body.fs #page { padding-top: 2.6em; }
+
+/* ---------- top bar on narrow screens: short labels, ... always reachable ---------- */
+#top { overflow-x: auto; scrollbar-width: none; }
+#top::-webkit-scrollbar { display: none; }
+#top > * { flex-shrink: 0; }
+#top > #filebtn { flex-shrink: 1; }
+#top .s { display: none; }
+#more { position: sticky; right: 0; box-shadow: -8px 0 8px #2b2b2b; }
+@media (max-width: 480px) {
+  #top { gap: 4px; padding-left: 6px; padding-right: 6px; }
+  #top .l { display: none; } #top .s { display: inline; }
+  #top .pill { padding: 9px 10px; font-size: 14px; }
+  #top .grow { display: none; }
+  #filebtn { max-width: 30vw; }
+}
