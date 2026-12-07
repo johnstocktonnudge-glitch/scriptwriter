@@ -784,7 +784,7 @@ function promptName(title, value, fn) {
   panel('<h3>' + title + '</h3><input id="pn-in" value="' + esc(value || '') + '">',
     [{ label: 'Cancel', cls: '' }, { label: 'OK', cls: 'accent', fn: () => fn($('pn-in').value.trim() || value) }]);
   const inp = $('pn-in'); inp.focus(); inp.select();
-  inp.onkeydown = e => { if (e.key === 'Enter') $('panel-buttons').lastChild.click(); };
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); setTimeout(() => $('panel-buttons').lastChild.click(), 0); } };
 }
 let toastTimer = null;
 function toast(t, ms) {
