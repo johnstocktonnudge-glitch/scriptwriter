@@ -1,18 +1,18 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver6';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver7';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
 /* ---------- script elements ---------- */
 const TYPES = ['scene', 'action', 'char', 'paren', 'dial', 'trans'];
 const PLACEHOLDER = { scene: 'INT. PLACE - DAY', action: 'Action', char: 'CHARACTER', paren: '(parenthetical)', dial: 'Dialogue', trans: 'CUT TO:' };
-const NEXT_ON_ENTER = { scene: 'action', action: 'action', char: 'dial', paren: 'dial', dial: 'dial', trans: 'scene' };
+const NEXT_ON_ENTER = { scene: 'action', action: 'action', char: 'dial', paren: 'char', dial: 'char', trans: 'scene' };
 // Enter on an empty line steps through these, starting from the obvious one. Which list depends on the line above.
 const CYCLE = {
-  dial:   ['dial', 'char', 'action', 'trans', 'scene'],
-  paren:  ['dial', 'char', 'action', 'trans', 'scene'],
+  dial:   ['char', 'action', 'trans', 'scene', 'dial'],
+  paren:  ['char', 'action', 'trans', 'scene', 'dial'],
   char:   ['dial', 'action', 'char', 'trans', 'scene'],
   action: ['action', 'char', 'trans', 'scene', 'dial'],
   scene:  ['action', 'char', 'trans', 'scene', 'dial'],
@@ -313,6 +313,7 @@ function onInput(e) {
   }
   allowNewline = false;
   if (b.auto) delete b.auto;                                         // you changed the CUT TO: yourself
+  if (b.autoName) delete b.autoName;
   if (b.t === 'scene' && i > 0 && P.blocks[i - 1].auto) delete P.blocks[i - 1].auto;   // a heading after CUT TO: keeps it
   if (e.inputType === 'insertText' && e.data && e.data.length === 1) {
     if (b.t === 'dial' || b.t === 'action') autoCaps(ta);
@@ -349,7 +350,8 @@ function onKey(e) {
   if (e.key === 'Enter' && !e.isComposing) {
     if (e.shiftKey && b.t === 'action') { allowNewline = true; return; }
     e.preventDefault();
-    if (b.t === 'char' && v.trim() && en === v.length && acceptFirst(i)) return;
+    if (b.t === 'char' && v.trim() && en === v.length && !b.autoName && acceptFirst(i)) return;
+    if (b.autoName) { doEnter(i, v.length, v.length); return; }      // take the filled-in name
     doEnter(i, s, en); return;
   }
   if (e.key === 'Tab') {
@@ -404,13 +406,35 @@ function doEnter(i, s, en) {
     b.x = before.replace(/\s+$/, '');
     if (b.t === 'paren') b.x = fixParen(b.x);
     taOf(i).value = b.x; size(taOf(i));
-    insertBlock(i + 1, { t: NEXT_ON_ENTER[b.t], x: '' });
+    const nb = { t: NEXT_ON_ENTER[b.t], x: '' };
+    if (nb.t === 'char') { const who = nextSpeaker(i); if (who) { nb.x = who; nb.autoName = true; } }
+    insertBlock(i + 1, nb);
+    if (nb.autoName) {                  // the other person's name, ready: Enter takes it, typing replaces it
+      focusBlock(i + 1, 'end'); taOf(i + 1).setSelectionRange(0, nb.x.length);
+      renumber(); updatePages(); suggest(); scheduleSave(); commit();
+      return;
+    }
   } else {                             // Enter in the middle splits the line
     b.x = before; taOf(i).value = before; size(taOf(i));
     insertBlock(i + 1, { t: b.t === 'char' ? 'dial' : b.t, x: after });
   }
   focusBlock(i + 1, 0);
   renumber(); updatePages(); scheduleSave(); commit();
+}
+/* Who speaks next: the person who spoke before the current speaker, in this scene */
+function nextSpeaker(i) {
+  let k = i, cur = '';
+  for (; k >= 0; k--) {
+    const c = P.blocks[k];
+    if (c.t === 'scene' && c.x.trim()) return '';
+    if (c.t === 'char' && c.x.trim()) { cur = baseName(c.x); break; }
+  }
+  for (k--; k >= 0; k--) {
+    const c = P.blocks[k];
+    if (c.t === 'scene' && c.x.trim()) return '';
+    if (c.t === 'char' && c.x.trim() && baseName(c.x) !== cur) return baseName(c.x);
+  }
+  return '';
 }
 function fullStop(k) {
   const b = P.blocks[k];
@@ -443,6 +467,7 @@ function setType(i, t) {
   if (t === 'trans' && !b.x.trim()) { b.x = 'CUT TO:'; b.auto = true; }
   if (was === 'trans' && t !== 'trans' && b.auto) { b.x = ''; }
   if (t !== 'trans') delete b.auto;
+  if (b.autoName) { delete b.autoName; if (t !== 'char') b.x = ''; }
   if (was === 'paren' && t !== 'paren' && /^\(\s*\)$/.test(b.x)) b.x = '';
   ta.value = b.x;
   els[i].className = 'blk t-' + t + (i === cur ? ' focus' : '');
@@ -572,6 +597,7 @@ function suggestionsFor(i) {
     if (order.length > 1) order.splice(0, 2, order[1], order[0]);
     P.blocks.forEach((c, k) => { if (k !== i && c.t === 'char' && c.x.trim()) { const n = baseName(c.x); if (!order.includes(n)) order.push(n); } });
     const nm = baseName(v);
+    if (b.autoName) return order.filter(n => n !== nm).slice(0, 8).map(x => ({ x, go: 'dial' }));
     if (v && order.includes(nm) && v === nm) return [nm + ' (V.O.)', nm + ' (O.S.)', nm + " (CONT'D)"].map(x => ({ x, go: 'dial', ext: true }));
     return order.filter(n => n.startsWith(v) && n !== v).slice(0, 8).map(x => ({ x, go: 'dial' }));
   }
@@ -992,9 +1018,11 @@ function makePdf() {
 /* ---------- how to use, licence ---------- */
 const HOW = `Typing
 - Everything is done with Enter. After a line with words in it, Enter starts a new line of the obvious type:
-  Scene heading > Action, Action > Action, Character > Dialogue, Dialogue > Dialogue, Transition > Scene heading.
+  Scene heading > Action, Action > Action, Character > Dialogue, Dialogue > the next Character, Transition > Scene heading.
+- After dialogue, the other person in the conversation is filled in for you (highlighted). Enter takes it and goes to their dialogue.
+  To pick someone else, type over it or tap a name above the buttons. Backspace clears it; then Enter steps on to Action.
 - Press Enter again on the empty line to step to the next most likely type:
-  after Dialogue: Dialogue > Character > Action > Transition (CUT TO:) > Scene heading, then round again.
+  after Dialogue: Character > Action > Transition (CUT TO:) > Scene heading > Dialogue, then round again.
   after Action: Action > Character > Transition > Scene heading > Dialogue.
   after Character: Dialogue > Action > Character > Transition > Scene heading.
 - On CUT TO:, Enter keeps it and starts a Scene heading. Press Enter again on that empty heading if you did not want the CUT TO: (it goes).
