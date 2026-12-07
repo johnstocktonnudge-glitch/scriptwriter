@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver12';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver13';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
@@ -67,7 +67,7 @@ function openProject(id, focusEnd) {
   undoStack = []; redoStack = []; base = JSON.stringify(P.blocks);
   $('pjname').textContent = P.name;
   $('home').hidden = true;
-  render();
+  render(); applyHlShow();
   focusBlock(focusEnd ? P.blocks.length - 1 : 0, focusEnd ? 'end' : 0, true);
   return true;
 }
@@ -133,7 +133,7 @@ function focusBlock(i, caret, center) {
    Each line belongs to the script line it starts on (b.hl), so it moves with the text.
    x is a fraction of the text column width; y is in em from the top of that line's block.
    A vertical line ends on another block (end: its id), so it stretches if the text between grows. */
-let hlMode = false, hlQueued = false, hlDraw = null;
+let hlMode = false, hlTool = null, hlQueued = false, hlDraw = null;
 function queueHL() { if (!hlQueued) { hlQueued = true; requestAnimationFrame(() => { hlQueued = false; drawHL(); }); } }
 function colBox() {
   const cs = getComputedStyle(page), pl = parseFloat(cs.paddingLeft), pr = parseFloat(cs.paddingRight);
@@ -166,17 +166,54 @@ function blockAt(y) {                    // y relative to #page: the block that 
   for (let i = 0; i < els.length; i++) { if (els[i].offsetTop <= y) best = i; else break; }
   return best;
 }
-$('hlbtn').onclick = () => {
-  hlMode = !hlMode;
+/* Highlight button: shows or hides all highlights. While shown, Pen draws and Eraser rubs out. */
+function setTool(t) {
+  hlTool = t; hlMode = !!t;
   document.body.classList.toggle('hlmode', hlMode);
-  $('hlbtn').classList.toggle('on', hlMode);
-  if (hlMode) { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); toast('Drag to draw a straight line. Tap a line to remove it.', 3000); }
+  document.body.classList.toggle('erasing', t === 'erase');
+  $('hlpen').classList.toggle('on', t === 'pen');
+  $('hlerase').classList.toggle('on', t === 'erase');
+  if (t && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+}
+function applyHlShow() {
+  const on = ui.hlShow !== false;
+  document.body.classList.toggle('hlhide', !on);
+  $('hlbtn').classList.toggle('on', on);
+  $('hltools').hidden = !on || !P;
+  if (!on) setTool(null);
+}
+$('hlbtn').onclick = () => {
+  ui.hlShow = ui.hlShow === false; saveUI(); applyHlShow();
+  toast(ui.hlShow ? 'Highlights on' : 'Highlights hidden');
 };
+$('hlpen').onclick = () => { setTool(hlTool === 'pen' ? null : 'pen'); if (hlTool) toast('Drag to draw a straight line', 2000); };
+$('hlerase').onclick = () => { setTool(hlTool === 'erase' ? null : 'erase'); if (hlTool) toast('Rub over a line, or tap it, to remove it', 2500); };
+['hlpen', 'hlerase'].forEach(id => $(id).addEventListener('pointerdown', e => e.preventDefault()));
 $('hlbtn').addEventListener('pointerdown', e => e.preventDefault());
+function eraseAt(x, y, c) {               // remove every line within reach of the eraser
+  const lines = ($('hl') && $('hl')._lines) || [], half = c.em * 0.8;
+  const hits = lines.filter(l => !l.pre && x >= Math.min(l.x1, l.x2) - half && x <= Math.max(l.x1, l.x2) + half &&
+    y >= Math.min(l.y1, l.y2) - half && y <= Math.max(l.y1, l.y2) + half);
+  if (!hits.length) return false;
+  hits.sort((a, b) => b.k - a.k).forEach(h => { const b = P.blocks[h.i]; b.hl.splice(h.k, 1); if (!b.hl.length) delete b.hl; });
+  drawHL(); return true;
+}
 page.addEventListener('pointerdown', e => {
   if (!hlMode || !P) return;
   e.preventDefault();
   const c = colBox(), sx = e.clientX - c.r.left, sy = e.clientY - c.r.top;
+  if (hlTool === 'erase') {
+    commit();
+    let any = eraseAt(sx, sy, c);
+    page.setPointerCapture(e.pointerId);
+    const emv = ev => { if (eraseAt(ev.clientX - c.r.left, ev.clientY - c.r.top, c)) any = true; };
+    const eup = () => {
+      page.removeEventListener('pointermove', emv); page.removeEventListener('pointerup', eup); page.removeEventListener('pointercancel', eup);
+      if (any) { commit(); scheduleSave(); }
+    };
+    page.addEventListener('pointermove', emv); page.addEventListener('pointerup', eup); page.addEventListener('pointercancel', eup);
+    return;
+  }
   let moved = false;
   page.setPointerCapture(e.pointerId);
   const mv = ev => {
@@ -192,13 +229,7 @@ page.addEventListener('pointerdown', e => {
   const up = ev => {
     page.removeEventListener('pointermove', mv); page.removeEventListener('pointerup', up); page.removeEventListener('pointercancel', up);
     const d = hlDraw; hlDraw = null;
-    if (!moved || !d || (d.x2 - d.x1 < 8 && d.y2 - d.y1 < 8)) {
-      // a tap: remove the line under the finger
-      const lines = ($('hl') && $('hl')._lines) || [], half = c.em * 0.7;
-      const hit = lines.filter(l => !l.pre).find(l => sx >= Math.min(l.x1, l.x2) - half && sx <= Math.max(l.x1, l.x2) + half && sy >= Math.min(l.y1, l.y2) - half && sy <= Math.max(l.y1, l.y2) + half);
-      if (hit) { commit(); P.blocks[hit.i].hl.splice(hit.k, 1); if (!P.blocks[hit.i].hl.length) delete P.blocks[hit.i].hl; commit(); scheduleSave(); }
-      drawHL(); return;
-    }
+    if (!moved || !d || (d.x2 - d.x1 < 8 && d.y2 - d.y1 < 8)) { drawHL(); return; }   // a tap draws nothing
     commit();
     const i = blockAt(d.y1), j = blockAt(d.y2), b = P.blocks[i];
     const h = { x1: (d.x1 - c.left) / c.width, x2: (d.x2 - c.left) / c.width, y1: (d.y1 - blockTop(i)) / c.em, y2: (d.y2 - blockTop(i)) / c.em };
@@ -893,7 +924,7 @@ function closeScript() {                 // Save and close
   saveNow();
   P = null; els = []; page.textContent = ''; cur = 0;
   index.current = null; saveIndex();
-  closeSheets(); $('suggest').hidden = true;
+  closeSheets(); $('suggest').hidden = true; setTool(null); $('hltools').hidden = true;
   showHome();
 }
 function showHome() {
@@ -1335,8 +1366,9 @@ Scenes
 - Drag the hand to move a scene up or down. The whole scene moves, and scene numbers, speech numbers and pages update. Undo puts it back.
 
 Highlight
-- Tap Highlight (top bar) to turn the highlighter on. Drag on the page: the line is always straight, across or down, whichever way you move most.
-- Tap a line to remove it. Undo works too. Tap Highlight again to go back to typing.
+- The Highlight button (top bar) shows or hides all your highlights.
+- While they are showing, Pen and Eraser appear under the top bar. Pen: drag on the page; the line is always straight, across or down, whichever way you move most. Eraser: rub over lines, or tap one, to remove them. Undo works too.
+- Tap Pen or Eraser again (so neither is yellow) to go back to typing.
 - Each line is fixed to the script line where it starts, so it moves with the text. Highlights show on screen (not in the PDF yet).
 
 Pages
