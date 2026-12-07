@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver14';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver15';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
@@ -175,19 +175,28 @@ function setTool(t) {
   $('hlerase').classList.toggle('on', t === 'erase');
   if (t && document.activeElement && document.activeElement.blur) document.activeElement.blur();
 }
+let hlToolsOpen = false;                 // Pen and Eraser stay tucked away until you tap the pencil
+function showTools(open) {
+  hlToolsOpen = open && ui.hlShow !== false && !!P;
+  $('hltools').hidden = !hlToolsOpen;
+  $('hltoolsbtn').classList.toggle('on', hlToolsOpen);
+  if (!hlToolsOpen) setTool(null);
+}
 function applyHlShow() {
   const on = ui.hlShow !== false;
   document.body.classList.toggle('hlhide', !on);
   $('hlbtn').classList.toggle('on', on);
-  $('hltools').hidden = !on || !P;
-  if (!on) setTool(null);
+  $('hltoolsbtn').hidden = !on || !P;
+  if (!on) showTools(false); else $('hltools').hidden = !hlToolsOpen;
 }
+$('hltoolsbtn').onclick = () => showTools(!hlToolsOpen);
+$('hltoolsbtn').addEventListener('pointerdown', e => e.preventDefault());
 $('hlbtn').onclick = () => {
   ui.hlShow = ui.hlShow === false; saveUI(); applyHlShow();
   toast(ui.hlShow ? 'Highlights on' : 'Highlights hidden');
 };
-$('hlpen').onclick = () => { setTool(hlTool === 'pen' ? null : 'pen'); if (hlTool) toast('Drag to draw a straight line', 2000); };
-$('hlerase').onclick = () => { setTool(hlTool === 'erase' ? null : 'erase'); if (hlTool) toast('Rub over a line, or tap it, to remove it', 2500); };
+$('hlpen').onclick = () => { if (hlTool === 'pen') { showTools(false); return; } setTool('pen'); toast('Drag to draw a straight line', 2000); };
+$('hlerase').onclick = () => { if (hlTool === 'erase') { showTools(false); return; } setTool('erase'); toast('Rub over a line, or tap it, to remove it', 2500); };
 ['hlpen', 'hlerase'].forEach(id => $(id).addEventListener('pointerdown', e => e.preventDefault()));
 $('hlbtn').addEventListener('pointerdown', e => e.preventDefault());
 function eraseAt(x, y, c) {               // remove every line within reach of the eraser
@@ -405,6 +414,7 @@ let allowNewline = false;
 let lastEl = null;
 function onFocus(e) {
   const i = idxOf(e.target); if (i < 0) return;
+  if (hlToolsOpen && !hlTool) showTools(false);
   // leaving a dialogue or action line: put in the full stop if you forgot it
   if (lastEl && lastEl !== els[i]) { const k = els.indexOf(lastEl); if (k >= 0) fullStop(k); }
   lastEl = els[i];
@@ -924,7 +934,7 @@ function closeScript() {                 // Save and close
   saveNow();
   P = null; els = []; page.textContent = ''; cur = 0;
   index.current = null; saveIndex();
-  closeSheets(); $('suggest').hidden = true; setTool(null); $('hltools').hidden = true;
+  closeSheets(); $('suggest').hidden = true; showTools(false); $('hltoolsbtn').hidden = true;
   if (document.body.classList.contains('fs')) setFS(false);
   showHome();
 }
@@ -1368,8 +1378,8 @@ Scenes
 
 Highlight
 - The Highlight button (top bar) shows or hides all your highlights.
-- While they are showing, Pen and Eraser appear under the top bar. Pen: drag on the page; the line is always straight, across or down, whichever way you move most. Eraser: rub over lines, or tap one, to remove them. Undo works too.
-- Tap Pen or Eraser again (so neither is yellow) to go back to typing.
+- While they are showing, tap the pencil next to it for Pen and Eraser (they stay tucked away otherwise). Pen: drag on the page; the line is always straight, across or down, whichever way you move most. Eraser: rub over lines, or tap one, to remove them. Undo works too.
+- Tap the yellow tool again (or the pencil) to put them away and go back to typing.
 - Each line is fixed to the script line where it starts, so it moves with the text. Highlights show on screen (not in the PDF yet).
 
 Phone and full screen

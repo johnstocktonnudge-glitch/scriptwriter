@@ -40,7 +40,7 @@ body.size2 { --fs: 20px; }
 #filemenu .pill { text-align: left; }
 #filemenu .pill.big { font-size: 17px; padding: 13px 14px; }
 #filemenu hr { border: 0; border-top: 1px solid #444; margin: 4px 0; width: 100%; }
-#filebtn { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 46vw; font-weight: 600; }
+#filebtn { display: flex; align-items: center; gap: 6px; min-width: 64px; max-width: 46vw; font-weight: 600; flex-shrink: 1; }
 #filebtn #pjname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #filebtn b { font-size: 12px; color: #bbb; }
 @media (max-width: 430px) { #filemenu { left: 8px; right: 8px; min-width: 0; } }
@@ -108,6 +108,8 @@ body.size2 { --fs: 20px; }
 body.hlmode #page { cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
 body.hlmode #page textarea { pointer-events: none; }
 #hlbtn.on { background: #ffd400; color: #111; font-weight: 700; }
+#hltoolsbtn { font-size: 17px; padding: 7px 11px; }
+#hltoolsbtn.on { background: #ffd400; color: #111; }
 body.hlhide #hl { display: none; }
 #hltools { position: fixed; z-index: 21; top: 54px; right: 8px; display: flex; gap: 6px; background: #2b2b2b; padding: 6px; border-radius: 0 0 12px 12px; box-shadow: 0 6px 16px rgba(0,0,0,.4); }
 #hltools .pill { font-size: 15px; padding: 10px 16px; }
