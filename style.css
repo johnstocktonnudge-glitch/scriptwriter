@@ -93,9 +93,11 @@ body.size2 { --fs: 20px; }
 .pgmark + .blk { margin-top: .6em; }
 
 /* Live numbers in the margins */
+/* scene numbers: red, bigger, bold. dialogue numbers: blue */
 .num { position: absolute; top: 0; left: -3.6ch; width: 3.2ch; text-align: right; color: #c0392b; font-weight: 700; font-size: .85em; line-height: 1.47; pointer-events: none; }
 .num.r { left: auto; right: -3.6ch; text-align: left; }
-.t-char .num { left: -3.6ch; }
+.t-char .num { left: -3.6ch; color: #1a56c4; }
+.t-scene .num { color: #d01818; font-size: 1.15em; font-weight: 800; line-height: 1.1; }
 .t-char .num.r { display: none; }
 @media (max-width: 520px) {
   #page { --padL: 3.6ch; --padR: 1ch; }
@@ -173,7 +175,9 @@ body.size2 { --fs: 20px; }
   .p-dial { margin-left: 1in; }
   .p-trans { text-align: right; }
   .pn { position: absolute; left: -0.85in; width: 0.6in; text-align: right; }
-  .p-char .pn { left: -3.05in; }
+  .p-char .pn { left: -3.05in; color: #1a56c4; }
+  .p-scene .pn { color: #d01818; font-size: 14pt; font-weight: 800; }
+  #print { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .pn.r { left: auto; right: -0.6in; text-align: left; }
   .p-title { text-align: center; padding-left: 1in; }
   .p-title .tt { padding-top: 3in; text-transform: uppercase; }
