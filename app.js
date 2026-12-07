@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver10';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver11';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const $ = id => document.getElementById(id);
 
@@ -900,7 +900,62 @@ function toFountain() {
   });
   return out.join('\n').replace(/^\n+/, '') + '\n';
 }
+/* A character line can carry its direction: "WETNAIL (theatrically)" -> WETNAIL + (theatrically).
+   V.O., O.S., O.C. and CONT'D stay with the name. */
+function splitCue(t) {
+  const m = t.match(/^(.*?)\s*(\((?!\s*(?:V\.?O\.?|O\.?S\.?|O\.?C\.?|CONT['’]?D|MORE)\s*\))[^)]*\))\s*$/i);
+  if (m && m[1] && /[a-z]/.test(m[2]) && m[1] === m[1].toUpperCase()) return [m[1].trim(), m[2]];
+  return [t, ''];
+}
+function isCueText(t) {
+  const name = t.replace(/\([^)]*\)/g, '').trim();
+  return name.length > 0 && name.length < 40 && /[A-Z]/.test(name) && name === name.toUpperCase() && !/[.!?,:;]$/.test(name) && !SCENE_START.test(name);
+}
+/* Plain text laid out with spaces (pasted from a PDF, Word or a .txt): the indent says what each line is */
+function looksIndented(text) {
+  const ls = text.replace(/\r/g, '').split('\n').filter(l => l.trim());
+  return ls.length > 4 && ls.filter(l => /^( {5,}|\t)/.test(l)).length >= ls.length * 0.15;
+}
+function parsePlain(text) {
+  const raw = text.replace(/\r/g, '').replace(/\t/g, '    ').split('\n');
+  const L = raw.map(l => ({ d: l.trim() ? l.match(/^ */)[0].length : -1, t: l.trim() }));
+  const base = Math.min(...L.filter(x => x.d >= 0).map(x => x.d));
+  L.forEach(x => { if (x.d >= 0) x.d -= base; });
+  const blocks = [];
+  let inSpeech = false, prevBlank = true;
+  const push = (t, x) => {
+    const last = blocks[blocks.length - 1];
+    if (last && last.t === t && !prevBlank && (t === 'action' || t === 'dial' || (t === 'paren' && !/\)$/.test(last.x)))) last.x += ' ' + x;
+    else blocks.push({ t, x });
+  };
+  for (let i = 0; i < L.length; i++) {
+    const { d, t } = L[i];
+    if (d < 0) { inSpeech = false; prevBlank = true; continue; }
+    if (/^\(?CONTINUED:?\)?$/i.test(t) || /^\(MORE\)$/i.test(t) || /^\d+\.?$/.test(t) || /^Page\s*\d+$/i.test(t)) continue;
+    let nx = null; for (let k = i + 1; k < L.length; k++) { if (L[k].d >= 0) { nx = L[k]; nx.gap = k > i + 1; break; } }
+    const slug = t.replace(/^\d+[A-Z]?\.?\s+/, '').replace(/\s+\d+[A-Z]?\.?$/, '');
+    if (d < 5 && SCENE_START.test(slug)) { blocks.push({ t: 'scene', x: slug }); inSpeech = false; prevBlank = false; continue; }
+    if (t === t.toUpperCase() && (d >= 30 || /^(CUT TO|DISSOLVE TO|SMASH CUT TO|MATCH CUT TO|FADE OUT|FADE TO BLACK)[:.]?$/.test(t)) && /(:|\.)$/.test(t)) {
+      blocks.push({ t: 'trans', x: t }); inSpeech = false; prevBlank = false; continue;
+    }
+    if (d >= 5 && isCueText(t) && nx && !nx.gap && nx.d >= 5) {      // a name, with the speech right under it
+      const [name, par] = splitCue(t);
+      blocks.push({ t: 'char', x: name }); if (par) blocks.push({ t: 'paren', x: par });
+      inSpeech = true; prevBlank = false; continue;
+    }
+    if (inSpeech && d >= 5) {
+      const last = blocks[blocks.length - 1];
+      if (/^\(/.test(t) || (last.t === 'paren' && !/\)$/.test(last.x))) push('paren', t);
+      else push('dial', t);
+      prevBlank = false; continue;
+    }
+    inSpeech = false;
+    push('action', t); prevBlank = false;
+  }
+  return { meta: {}, blocks };
+}
 function parseFountain(text) {
+  if (looksIndented(text)) return parsePlain(text);
   text = text.replace(/\r\n?/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\[\[[\s\S]*?\]\]/g, '');
   const lines = text.split('\n'), meta = {}, blocks = [];
   let i = 0;
@@ -978,7 +1033,10 @@ async function parsePDF(buf) {
         const last = words[words.length - 1];
         if (last && !pt.s.trim()) { last.gap = true; return; }
         if (last && !last.gap && pt.x - (last.x + last.w) < 1.5) { last.s += pt.s; last.w = pt.x + pt.w - last.x; }
-        else words.push({ x: pt.x, w: pt.w, s: pt.s, gap: false });
+        else {
+          const lead = pt.s.match(/^ */)[0].length, cw = pt.s.length ? pt.w / pt.s.length : 7.2;
+          words.push({ x: pt.x + lead * cw, w: pt.w - lead * cw, s: pt.s.trimStart(), gap: false });
+        }
       });
       r.words = words.filter(w => w.s.trim());
     });
@@ -1011,14 +1069,15 @@ async function parsePDF(buf) {
     start = 1;
   }
   const blocks = [];
-  let contSpeech = false;
+  let contSpeech = false, inSp = false;
   for (let p = start; p < pages.length; p++) {
     const rows = pages[p];
     const gaps = []; for (let k = 1; k < rows.length; k++) gaps.push(rows[k - 1].y - rows[k].y);
     gaps.sort((a, b) => a - b);
     const base = gaps.length ? gaps[Math.floor(gaps.length * 0.3)] : 12;
     let prevY = null, firstOnPage = true;
-    rows.forEach(r => {
+    const firstX = r => { const ws = r.words.filter((w, k) => !(k < r.words.length - 1 && isNum(w.s) && w.x < ax - 8)); return ws[0].x; };
+    rows.forEach((r, ri) => {
       let ws = r.words.slice();
       // margin numbers: left of the text, or far right
       while (ws.length > 1 && isNum(ws[0].s) && ws[0].x < ax - 8) ws.shift();
@@ -1030,9 +1089,11 @@ async function parsePDF(buf) {
       if (/^Page\s*\d+\.?$/i.test(t) || (/ · /.test(t) && /\bPage\s*\d+$/i.test(t))) return;
       if (/ · .*\d{1,2}\/\d{1,2}\/\d{2,4}/.test(t)) return;          // ScriptWriter page header
       const d = (ws[0].x - ax) / IN, right = ws[ws.length - 1].x + ws[ws.length - 1].w;
-      const upper = t === t.toUpperCase() && /[A-Z]/.test(t);
+      const upper = isCueText(t) || (t === t.toUpperCase() && /[A-Z]/.test(t));
+      const nxr = rows[ri + 1], nd = nxr ? (firstX(nxr) - ax) / IN : -1, nGap = !nxr || r.y - nxr.y > base * 1.5;
       let type;
-      if (d < 0.5 && PDF_SLUG.test(t.replace(/^\d+[A-Z]?\.?\s+/, ''))) { type = 'scene'; t = t.replace(/^\d+[A-Z]?\.?\s+/, '').replace(/\s+\d+[A-Z]?\.?$/, ''); }
+      if (d >= 0.5 && isCueText(t) && !nGap && nd >= 0.5 && d >= nd - 0.05 && !PDF_SLUG.test(t)) type = 'char';   // a name with its speech right under it
+      else if (d < 0.5 && PDF_SLUG.test(t.replace(/^\d+[A-Z]?\.?\s+/, ''))) { type = 'scene'; t = t.replace(/^\d+[A-Z]?\.?\s+/, '').replace(/\s+\d+[A-Z]?\.?$/, ''); }
       else if (upper && (d > 3.4 || (d > 2.6 && right > ax + 5.4 * IN)) && /(:|\.)$/.test(t)) type = 'trans';
       else if (d < 0.5) type = 'action';
       else if (d < 1.35 && !/^\(/.test(t)) type = 'dial';
@@ -1042,6 +1103,10 @@ async function parsePDF(buf) {
       const gapBefore = prevY !== null && prevY - r.y > base * 1.5;
       prevY = r.y;
       const last = blocks[blocks.length - 1];
+      // inside a speech, an indented line is dialogue, or a (direction) while its bracket is open
+      if (gapBefore || type === 'scene' || type === 'action' || type === 'trans') inSp = false;
+      if (inSp && type !== 'char' && d >= 0.5) type = (/^\(/.test(t) || (last && last.t === 'paren' && !/\)$/.test(last.x))) ? 'paren' : 'dial';
+      if (type === 'char') inSp = true;
       // a speech carried over to a new page: "NAME (CONT'D)" is dropped and the speech continues
       if (type === 'char' && firstOnPage) {
         const m = t.match(/^(.*?)\s*\(CONT['’]?D\)$/i);
@@ -1053,7 +1118,8 @@ async function parsePDF(buf) {
       firstOnPage = false;
       if (contSpeech && (type === 'dial' || type === 'paren')) { contSpeech = false; if (last.t === type) { last.x += ' ' + t; return; } }
       contSpeech = false;
-      if (last && last.t === type && !gapBefore && type !== 'char' && type !== 'scene' && type !== 'trans') { last.x += (type === 'action' ? '\n' : ' ') + t; return; }
+      if (last && last.t === type && !gapBefore && type !== 'char' && type !== 'scene' && type !== 'trans' && !(type === 'paren' && /\)$/.test(last.x))) { last.x += (type === 'action' ? '\n' : ' ') + t; return; }
+      if (type === 'char') { const [name, par] = splitCue(t); blocks.push({ t: 'char', x: name }); if (par) blocks.push({ t: 'paren', x: par }); return; }
       blocks.push({ t: type, x: t });
     });
   }
