@@ -2,11 +2,13 @@
    The right half of the script is for drawing, the left half is for scrolling.
    Pull a finger down the right side through the words just said. The line keeps the time and the script lines it covers.
    A long one can be drawn in bits: lift, scroll on the left, carry on drawing. It is one line until GOOD or NO GOOD is tapped.
-   Drawn too far? Drag the yellow handle at either end of the line back to the right word. The script itself cannot be changed in here.
+   Drawn too far? Drag the yellow handle at either end of the line back to the right word.
+   Press and hold any line to edit it: its ends and its take number. The script itself cannot be changed in here.
 
    What is saved, inside the script (P.shoot):
    takes: [{ n, t, t2, ids, f1, f2, x, r, note, said, again, moved }]
      n     take number, 1, 2, 3 ... through the whole shoot
+     no    the number shown, if it was changed or follows on from one that was (n itself never changes)
      t,t2  time the finger went down and came up (this device's clock)
      ids   the script lines covered, by their own hidden id, so the line stays with the right words if the script changes
      f1,f2 how far into the first and last of those lines it was drawn
@@ -107,6 +109,8 @@ function wordsOf(idx) {
 }
 const indexMap = () => { const m = {}; P.blocks.forEach((b, i) => { m[b.id] = i; }); return m; };
 const idxOfTake = (t, m) => t.ids.map(id => m[id]).filter(i => i !== undefined && P.blocks[i].x.trim()).sort((a, b) => a - b);
+const num = t => +(t.no || t.n);         // the take number people see
+const takeNo = n => { const t = SH().takes.find(q => q.n === n); return t ? num(t) : n; };
 const lastTake = () => SH().takes.reduce((a, t) => !a || t.n > a.n ? t : a, null);
 function describe(t) {
   const idx = idxOfTake(t, indexMap()), sp = speechList(idx);
@@ -170,7 +174,7 @@ function drawShoot() {
   const mine = openTake && drawn.find(o => o.t === openTake);
   drawn.forEach(o => {
     if (pull && o === mine) { h += bar('pre', o.x, [{ a: pull[0], z: pull[1] }]) + '</g>'; return; }
-    h += bar(o.t.r || 'open', o.x, o.s) + '<circle cx="' + o.x + '" cy="' + (o.a - 6) + '" r="10.5"/><text x="' + o.x + '" y="' + (o.a - 1.5) + '">' + (+o.t.n) + '</text></g>';
+    h += bar(o.t.r || 'open', o.x, o.s) + '<circle cx="' + o.x + '" cy="' + (o.a - 6) + '" r="10.5"/><text x="' + o.x + '" y="' + (o.a - 1.5) + '">' + num(o.t) + '</text></g>';
   });
   if (stroke && stroke.moved && !stroke.grab) h += bar('pre', stroke.x, [{ a: Math.min(stroke.y1, stroke.y2), z: Math.max(stroke.y1, stroke.y2) }]) + '</g>';
   sv.setAttribute('width', page.clientWidth); sv.setAttribute('height', page.scrollHeight);
@@ -200,6 +204,8 @@ function drawShoot() {
 }
 
 /* ---------- the finger ---------- */
+const HOLD_MS = 500;
+let holdTimer = null, held = false;
 const yOf = cy => cy - page.getBoundingClientRect().top;
 let strokeTimer = null;
 function strokeTick() {                  // near the top or bottom, the script moves by itself
@@ -218,6 +224,28 @@ function keptBy(r, had) {                // the script lines that run covers; wo
   const a = had[0], z = had[had.length - 1];
   return coveredBy(r[0], r[1]).filter(i => had.includes(i) || i < a || i > z);
 }
+function lineAt(cx, cy) {                // the line under a finger, if there is one
+  const r = page.getBoundingClientRect(), x = cx - r.left, y = cy - r.top;
+  let best = null, d = 22;
+  drawn.forEach(o => { if (y < o.a - 22 || y > o.z + 12) return; const k = Math.abs(o.x - x); if (k < d) { d = k; best = o.t; } });
+  return best;
+}
+function holdStart(e, keepStroke) {      // press and hold on a line: edit it
+  clearTimeout(holdTimer); held = false;
+  const t = lineAt(e.clientX, e.clientY); if (!t || t === fixing) return;
+  holdTimer = setTimeout(() => {
+    if (stroke && stroke.moved) return;
+    held = true;                         // so letting go does not also open the take
+    if (stroke && !keepStroke) { cancelAnimationFrame(strokeTimer); stroke = null; }
+    try { navigator.vibrate && navigator.vibrate(25); } catch (x) {}
+    fixLine(t);
+  }, HOLD_MS);
+}
+const holdStop = () => clearTimeout(holdTimer);
+let holdAt = null;                       // the left side: a hold there must not turn into a scroll or the other way round
+page.addEventListener('pointerdown', e => { if (!shooting || e.button > 0 || e.target.closest('#drawzone,.knob')) return; holdAt = [e.clientX, e.clientY]; holdStart(e); });
+page.addEventListener('pointermove', e => { if (holdAt && Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 10) { holdAt = null; holdStop(); } });
+['pointerup', 'pointercancel'].forEach(n => page.addEventListener(n, () => { holdAt = null; holdStop(); }));
 function bindDraw(dz, grab) {            // the right half, and the two handles
   dz.addEventListener('pointerdown', e => {
     if (stroke || e.button > 0) return;
@@ -228,6 +256,7 @@ function bindDraw(dz, grab) {            // the right half, and the two handles
     const o = grab && drawn.find(q => q.t === openTake);
     if (o) Object.assign(stroke, { grab, a: o.a, z: o.z, off: y - (grab === 'end' ? o.z : o.a) });
     strokeTimer = requestAnimationFrame(strokeTick);
+    if (grab !== 'end') holdStart(e, !!stroke.grab); else held = false;
   });
   dz.addEventListener('pointermove', e => {
     if (!stroke || e.pointerId !== stroke.id) return;
@@ -236,7 +265,8 @@ function bindDraw(dz, grab) {            // the right half, and the two handles
     if (stroke.grab ? dy > 4 : dy > 14 && dy > Math.abs(e.clientX - stroke.cx)) stroke.moved = true;       // a sideways brush draws nothing
     // pulled from the top past the middle of a line not yet answered: that is the next take being drawn, not a correction
     if (stroke.grab === 'top' && !fixing && stroke.y2 > (stroke.a + stroke.z) / 2) stroke.grab = '';
-    if (stroke.moved) drawShoot();
+    if (Math.hypot(e.clientX - stroke.cx, stroke.y2 - stroke.y1) > 10) holdStop();
+    if (stroke.moved) { holdStop(); drawShoot(); }
   });
   const done = e => {                    // finger up - or cut short by a call or a palm: what was drawn is kept
     if (!stroke || e.pointerId !== stroke.id) return;
@@ -251,9 +281,8 @@ function bindDraw(dz, grab) {            // the right half, and the two handles
   dz.addEventListener('pointercancel', done);
 }
 function tapLine(cx, cy) {               // tap a line, on either side, to open it
-  const r = page.getBoundingClientRect(), x = cx - r.left, y = cy - r.top;
-  let best = null, d = 22;
-  drawn.forEach(o => { if (y < o.a - 22 || y > o.z + 12) return; const k = Math.abs(o.x - x); if (k < d) { d = k; best = o.t; } });
+  if (held) { held = false; return; }
+  const best = lineAt(cx, cy);
   if (best) setTimeout(() => takeSheet(best), 0);
 }
 page.addEventListener('click', e => { if (shooting && !e.target.closest('#drawzone,.knob')) tapLine(e.clientX, e.clientY); });
@@ -300,11 +329,12 @@ function showEnd() {                     // the handle at the end must not be le
   const under = k.getBoundingClientRect().bottom - $('shootbar').getBoundingClientRect().top + 4;
   if (under > 0 && under < 140) $('scroller').scrollTop += under;
 }
-function fixLine(t) {                    // from the take's panel: put the handles back on a line already answered
+function fixLine(t) {                    // press and hold, or the take's panel: the handles come back, and the number can be changed
   openTake = fixing = t; bits = []; drawShoot(); paintBar();
   const o = drawn.find(q => q.t === t); if (!o) { fixDone(); return; }
-  const sc = $('scroller'), y = o.z + page.getBoundingClientRect().top, bot = $('shootbar').getBoundingClientRect().top;
-  if (y < 130 || y > bot - 60) sc.scrollTop += y - (130 + bot) / 2;
+  const sc = $('scroller'), y = o.z + page.getBoundingClientRect().top, y0 = o.a + page.getBoundingClientRect().top, bot = $('shootbar').getBoundingClientRect().top;
+  if (y > bot - 60 && y < bot + 40) showEnd();
+  else if ((y < 100 || y > bot - 60) && (y0 < 70 || y0 > bot - 20)) sc.scrollTop += y - (130 + bot) / 2;
 }
 function fixDone() { const l = lastTake(); fixing = null; bits = []; openTake = l && !l.r ? l : null; drawShoot(); paintBar(); }
 function addStroke(y1, y2, at, x) {
@@ -316,7 +346,7 @@ function addStroke(y1, y2, at, x) {
 }
 function addTake(o, at) {
   const l = lastTake(); bits = []; fixing = null;
-  openTake = Object.assign({ n: l ? l.n + 1 : 1, t: at, t2: Date.now(), r: '', note: '' }, o);
+  openTake = Object.assign({ n: l ? l.n + 1 : 1, no: l ? num(l) + 1 : 1, t: at, t2: Date.now(), r: '', note: '' }, o);
   SH().takes.push(openTake); saveNow(); drawShoot(); paintBar();
 }
 
@@ -337,17 +367,22 @@ function paintBar() {
   const small = (t, fn) => { const b = document.createElement('button'); b.textContent = t; press(b, fn); msg.appendChild(b); };
   const big = (t, c, fn) => { const b = document.createElement('button'); b.textContent = t; b.className = c; press(b, fn); bt.appendChild(b); };
   if (fixing) {
-    say('Drag a yellow handle to fix take ' + fixing.n);
+    const t = fixing, set = v => { t.no = Math.max(1, v); saveNow(); drawShoot(); paintBar(); };
+    say('Edit this take'); if (num(t) > 2) small('Make it 1', () => set(1));
+    small('Rub out', () => ask('Rub out take ' + num(t) + '?', 'Rub out', () => { rubOut(t); fixDone(); }));
+    big('\u2212', 'step', () => set(num(t) - 1));
+    const n = document.createElement('div'); n.className = 'takeno'; n.innerHTML = '<small>TAKE</small>' + num(t); bt.appendChild(n);
+    big('+', 'step', () => set(num(t) + 1));
     big('DONE', 'again', fixDone);
   } else if (openTake) {
     const t = openTake;
-    say('Take ' + t.n + ': ' + describe(t)); small('Rub out', () => {                                // the last stroke first, if it was drawn in bits
+    say('Take ' + num(t) + ': ' + describe(t)); small('Rub out', () => {                                // the last stroke first, if it was drawn in bits
       if (!bits.length) { rubOut(t); return; }
       Object.assign(t, bits.pop()); saveNow(); drawShoot(); paintBar();
     });
     big('GOOD', 'good', () => rate(t, 'good')); big('NO GOOD', 'ng', () => rate(t, 'ng'));
   } else if (l) {
-    say('Take ' + l.n + ': ' + RES[l.r] + ', ' + clock(l.t, true)); small('Add a note', () => takeSheet(l));
+    say('Take ' + num(l) + ': ' + RES[l.r] + ', ' + clock(l.t, true)); small('Add a note', () => takeSheet(l));
     big('SAME AGAIN', 'again', () => sameAgain(l));
   } else { msg.className = 'big'; say('After each take, draw down the right side through the words just said.'); }
   document.body.classList.toggle('firstline', !l && hintOn);       // the SCROLL and DRAW labels
@@ -374,7 +409,7 @@ function rubOut(t) {
   SH().takes = SH().takes.filter(x => x !== t); bits = []; fixing = null;
   SH().tc.forEach(x => { if (x.take === t.n) delete x.take; });      // its timecode reading is still a good one, so it stays in the list
   const l = lastTake(); if (openTake === t) openTake = l && !l.r ? l : null;      // back to the one before, if that still needs an answer
-  saveNow(); drawShoot(); paintBar(); toast('Take ' + t.n + ' rubbed out');
+  saveNow(); drawShoot(); paintBar(); toast('Take ' + num(t) + ' rubbed out');
 }
 
 /* ---------- one take: when it was logged, change it, add a note ---------- */
@@ -382,15 +417,15 @@ function takeSheet(t) {
   const notes = () => t.note ? t.note.split('; ') : [];
   const free = notes().filter(x => !NOTE_CHIPS.includes(x)).join('; ');
   const d = new Date(t.t), tc = tcFor(t.t);
-  panel('<div class="tkhead"><h3>Take ' + (+t.n) + '</h3><div class="when"><b>' + esc(clock(t.t, true)) + '</b><small>' + esc(dayOf(t.t)) + '</small></div></div>' +
-    '<div class="tkwhat"><span>' + esc(describe(t)) + '</span><button id="tk-fix">Fix the line</button></div><div>' + (tc ? '<div class="tctag">Timecode <b>' + esc(tc) + '</b></div>' : '') + '</div>' +
+  panel('<div class="tkhead"><h3>Take ' + num(t) + '</h3><div class="when"><b>' + esc(clock(t.t, true)) + '</b><small>' + esc(dayOf(t.t)) + '</small></div></div>' +
+    '<div class="tkwhat"><span>' + esc(describe(t)) + '</span><button id="tk-fix">Edit the line</button></div><div>' + (tc ? '<div class="tctag">Timecode <b>' + esc(tc) + '</b></div>' : '') + '</div>' +
     '<div class="two"><button class="good" data-r="good">GOOD</button><button class="ng" data-r="ng">NO GOOD</button></div>' +
     '<div class="say"><button id="tk-mic" aria-label="Speak a note" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22M8.5 22h7"/></svg><span>SPEAK</span></button>' +
     '<button id="tk-tc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5a2 2 0 0 1 2-2h2.5L9 4h6l1.5 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.8"/></svg><span></span></button></div>' +
     '<div id="tk-hint"></div><textarea id="tk-note" rows="2" aria-label="Anything else" placeholder="Anything else">' + esc(free) + '</textarea>' +
     '<div class="chips">' + NOTE_CHIPS.map(c => '<button data-c="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' +
     '<details><summary>Logged late? Change the time</summary><input id="tk-time" aria-label="Time it was shot" type="time" step="1" value="' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':') + '"></details>',
-    [{ label: 'Rub out', cls: 'danger', fn: () => { micOff(); ask('Rub out take ' + (+t.n) + '?', 'Rub out', () => rubOut(t)); return false; } },
+    [{ label: 'Rub out', cls: 'danger', fn: () => { micOff(); ask('Rub out take ' + num(t) + '?', 'Rub out', () => rubOut(t)); return false; } },
      { label: 'Done', cls: 'light', fn: () => {
        keep(); micOff();
        const v = $('tk-time').value.split(':').map(Number);
@@ -466,7 +501,7 @@ function micFor(box, btn, hint, changed) {
 function takesPanel() {
   closeSheets();
   const l = SH().takes.slice().sort((a, b) => b.n - a.n);
-  panel('<h3>Takes</h3>' + (l.length ? l.map(t => '<button class="tkrow" data-n="' + (+t.n) + '"><b>' + (+t.n) + '</b><span>' + esc(describe(t)) +
+  panel('<h3>Takes</h3>' + (l.length ? l.map(t => '<button class="tkrow" data-n="' + (+t.n) + '"><b>' + num(t) + '</b><span>' + esc(describe(t)) +
     '<small>' + esc(dayOf(t.t) + ', ' + clock(t.t, true) + (t.note ? ' - ' + t.note : '')) + '</small></span><i class="' + (t.r === 'good' || t.r === 'ng' ? t.r : '') + '">' + RES[t.r || ''] + '</i></button>').join('') : '<p>No lines drawn yet.</p>'));
   document.querySelectorAll('.tkrow[data-n]').forEach(b => b.onclick = () => takeSheet(l.find(t => t.n === +b.dataset.n)));
 }
@@ -512,7 +547,7 @@ function tcDrift(r, b) {                 // seconds this reading is away from wh
   const d = tcSecs(b.tc) - tcSecs(a.tc) - (b.at - a.at) / 1000 * tcRate();
   return ((d + 43200) % 86400 + 86400) % 86400 - 43200;
 }
-const tcName = x => x.take ? 'Take ' + (+x.take) : TC_KINDS[x.kind] || 'Timecode';
+const tcName = x => x.take ? 'Take ' + (+takeNo(x.take)) : TC_KINDS[x.kind] || 'Timecode';
 /* the photos stay on this device, in their own store */
 const PIX = {};
 function pixDb(mode, fn) {
@@ -599,11 +634,11 @@ function shootCsv() {
     const idx = idxOfTake(t, m), sc = idx.length ? sceneOf(idx[0]) : -1, who = [];
     idx.forEach(i => { let c = i; while (c >= 0 && P.blocks[c].t !== 'char') c--; if (/^(char|dial|paren)$/.test(P.blocks[i].t) && c >= 0) { const w = baseName(P.blocks[c].x); if (!who.includes(w)) who.push(w); } });
     const words = (t.said.match(/\S+/g) || []).length, prev = l[k - 1], gap = prev ? (t.t - prev.t) / 1000 : Infinity, chk = [], d = new Date(t.t);
-    if (gap < Math.max(8, words / 4) && !t.moved) chk.push('Drawn ' + Math.round(gap) + 's after take ' + prev.n + ', so the time may be late');
+    if (gap < Math.max(8, words / 4) && !t.moved) chk.push('Drawn ' + Math.round(gap) + 's after take ' + num(prev) + ', so the time may be late');
     if (t.moved) chk.push('Time typed in by hand');
     const tc = tcFor(t.t); if (!tc) chk.push('No timecode');
     if (!t.r) chk.push('Not marked good or no good');
-    rows.push([t.n, t.r ? RES[t.r] : '', d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), clock(t.t, true), tc,
+    rows.push([num(t), t.r ? RES[t.r] : '', d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), clock(t.t, true), tc,
       sc >= 0 ? n[sc] : '', sc >= 0 ? P.blocks[sc].x.toUpperCase() : '', speechList(idx).replace(/-/g, ' to '), who.join(', '), t.said, t.note, chk.join('; ')]);
   });
   return '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
