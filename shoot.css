@@ -121,3 +121,8 @@ body.shoot #panel-box:has(.tkhead) #panel-buttons .pill { min-height: 46px; padd
 #sh-btns .takeno { flex: 0 0 62px; display: flex; flex-direction: column; align-items: center; justify-content: center; font: 800 28px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 #sh-btns .takeno small { font-size: 11px; letter-spacing: .08em; color: #bbb; margin-bottom: 4px; }
 @media (max-height: 480px) { #sh-btns .step { flex-basis: 48px; } }
+
+/* Wild track lines and button: bubblegum pink. ADR: orange. A no good one keeps its dashes */
+.tk.wt line { stroke: #ff5fb8; stroke-opacity: .95; } .tk.adr line { stroke: #ff8a00; stroke-opacity: .95; }
+.chips button.on[data-c="Wild track"] { background: #ff5fb8; color: #111; } .chips button.on[data-c="ADR"] { background: #ff8a00; color: #111; }
+.chips button { -webkit-tap-highlight-color: transparent; }

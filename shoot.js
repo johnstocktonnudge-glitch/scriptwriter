@@ -174,7 +174,8 @@ function drawShoot() {
   const mine = openTake && drawn.find(o => o.t === openTake);
   drawn.forEach(o => {
     if (pull && o === mine) { h += bar('pre', o.x, [{ a: pull[0], z: pull[1] }]) + '</g>'; return; }
-    h += bar(o.t.r || 'open', o.x, o.s) + '<circle cx="' + o.x + '" cy="' + (o.a - 6) + '" r="10.5"/><text x="' + o.x + '" y="' + (o.a - 1.5) + '">' + num(o.t) + '</text></g>';
+    const tag = /(^|; )Wild track(;|$)/.test(o.t.note || '') ? ' wt' : /(^|; )ADR(;|$)/.test(o.t.note || '') ? ' adr' : '';
+    h += bar((o.t.r || 'open') + tag, o.x, o.s) + '<circle cx="' + o.x + '" cy="' + (o.a - 6) + '" r="10.5"/><text x="' + o.x + '" y="' + (o.a - 1.5) + '">' + num(o.t) + '</text></g>';
   });
   if (stroke && stroke.moved && !stroke.grab) h += bar('pre', stroke.x, [{ a: Math.min(stroke.y1, stroke.y2), z: Math.max(stroke.y1, stroke.y2) }]) + '</g>';
   sv.setAttribute('width', page.clientWidth); sv.setAttribute('height', page.scrollHeight);
@@ -442,7 +443,7 @@ function takeSheet(t) {
   };
   const pr = () => rs.forEach(b => b.classList.toggle('on', b.dataset.r === t.r));
   rs.forEach(b => b.onclick = () => { rate(t, b.dataset.r); pr(); }); pr();
-  chips.forEach(b => { b.classList.toggle('on', notes().includes(b.dataset.c)); b.onclick = () => { b.classList.toggle('on'); keep(); }; });
+  chips.forEach(b => { b.classList.toggle('on', notes().includes(b.dataset.c)); b.onclick = () => { b.classList.toggle('on'); keep(); drawShoot(); }; });
   box.oninput = keep;
   $('tk-fix').onclick = () => { keep(); micOff(); $('panel').hidden = true; fixLine(t); };
   // the red button: a photo of the timecode, tagged to this take. Once tagged, it shows the numbers and opens them
