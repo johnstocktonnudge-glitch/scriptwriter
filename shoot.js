@@ -21,7 +21,7 @@
          take = the take it was tagged to with the red button (kind line)
    fps:  frame rate the timecode runs at (24 unless you change it; fpsSet: you changed it) */
 'use strict';
-const NOTE_CHIPS = ['Boom in shot', 'Sound problem', 'Focus soft', 'Camera problem', 'Line changed', 'Stopped early'];   // edit to suit
+const NOTE_CHIPS = ['Boom in shot', 'Sound problem', 'Focus soft', 'Camera problem', 'Line changed', 'Stopped early', 'Wild track', 'ADR'];   // edit to suit
 const TC_KINDS = { start: 'Start of day', break: 'Dinner / break', back: 'Back from break', end: 'End of day' };
 const FPS = ['23.976', '24', '25', '29.97', '30', '50'];
 const FPS_DEFAULT = '24';
