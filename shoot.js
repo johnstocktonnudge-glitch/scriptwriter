@@ -1,0 +1,530 @@
+/* ScriptWriter - SHOOT mode.
+   The right half of the script is for drawing, the left half is for scrolling.
+   Pull a finger down the right side through the words just said. The line keeps the time and the script lines it covers.
+   Then tap GOOD or NO GOOD. The script itself cannot be changed in here.
+
+   What is saved, inside the script (P.shoot):
+   takes: [{ n, t, t2, ids, f1, f2, x, r, note, said, again, moved }]
+     n     take number, 1, 2, 3 ... through the whole shoot
+     t,t2  time the finger went down and came up (this device's clock)
+     ids   the script lines covered, by their own hidden id, so the line stays with the right words if the script changes
+     f1,f2 how far into the first and last of those lines it was drawn
+     x     how far across the page it was drawn (0 left, 1 right)
+     r     'good', 'ng' (no good) or '' (not tapped)
+     said  the words it covered at the time
+     again made with SAME AGAIN (its time is when GOOD or NO GOOD was tapped)
+     moved the time was typed in by hand
+   tc: [{ id, kind, at, tc, take }]  timecode readings: kind start / break / back / end / line, at = clock time, tc = 8 digits,
+         take = the take it was tagged to with the red button (kind line)
+   fps:  frame rate the timecode runs at (24 unless you change it; fpsSet: you changed it) */
+'use strict';
+const NOTE_CHIPS = ['Boom in shot', 'Sound problem', 'Focus soft', 'Camera problem', 'Line changed', 'Stopped early'];   // edit to suit
+const TC_KINDS = { start: 'Start of day', break: 'Dinner / break', back: 'Back from break', end: 'End of day' };
+const FPS = ['23.976', '24', '25', '29.97', '30', '50'];
+const FPS_DEFAULT = '24';
+let shooting = false, stroke = null, openTake = null;       // openTake: the line waiting for GOOD or NO GOOD
+
+const SH = () => {
+  const o = P.shoot = P.shoot || { takes: [], tc: [], fps: FPS_DEFAULT };
+  if (!o.fpsSet) o.fps = FPS_DEFAULT;
+  return o;
+};
+const clock = (ms, secs) => new Date(ms).toLocaleTimeString('en-GB', secs ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
+const dayOf = ms => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const pad = n => String(n).padStart(2, '0');
+const RES = { good: 'GOOD', ng: 'NO GOOD', '': '?' };
+
+/* ---------- in and out ---------- */
+function enterShoot() {
+  if (!P) return;
+  if (!P.blocks.some(b => b.x.trim())) { toast('Write or open a script first.', 2500); return; }
+  closeSheets(); showTools(false);
+  if (document.body.classList.contains('fs')) setFS(false);
+  commit(); SH(); P.shooting = true; saveNow();
+  applyShoot(true);
+}
+function leaveShoot() {
+  ask('Go back to writing? The script can be changed there. Your lines are kept.', 'Back to writing', () => {
+    P.shooting = false; saveNow(); applyShoot(false);
+  });
+}
+function applyShoot(on) {                // also called when a script opens
+  shooting = on; openTake = null; stroke = null;
+  const keep = blockAt($('scroller').scrollTop);
+  document.body.classList.toggle('shoot', on);
+  if (on && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  page.querySelectorAll('textarea').forEach(t => { t.readOnly = on; t.tabIndex = on ? -1 : 0; });
+  charW = 0; sizeAll(); updatePages(); queueHL();
+  if (!on) { page.querySelectorAll('.got,.cov').forEach(e => e.classList.remove('got', 'cov')); ['shlines', 'drawzone'].forEach(id => { if ($(id)) $(id).remove(); }); }
+  else { openTake = SH().takes.find(t => !t.r && t === lastTake()) || null; paintBar(); }
+  if (els[keep]) showBlock(keep);
+}
+function showBlock(i) {                  // put a script line just under the top bar
+  const sc = $('scroller'), bar = $(shooting ? 'shoottop' : 'top').getBoundingClientRect().bottom;
+  sc.scrollTop += els[i].getBoundingClientRect().top - bar - 14;
+}
+
+/* ---------- which script lines does a line cover ---------- */
+function coveredBy(y1, y2) {             // y1, y2 relative to #page
+  const lh = colBox().em * 1.25;
+  let got = [];
+  P.blocks.forEach((b, i) => {
+    if (!b.x.trim()) return;
+    const top = els[i].offsetTop, h = els[i].offsetHeight;
+    if (Math.min(y2, top + h) - Math.max(y1, top) >= Math.min(lh, h) * 0.5) got.push(i);
+  });
+  // running just past the end onto the next name or scene heading does not count as covering it
+  while (got.length > 1 && /^(char|scene|paren|trans)$/.test(P.blocks[got[got.length - 1]].t)) got.pop();
+  if (!got.length) {                     // drawn in a gap: take the nearest line
+    let best = -1, d = Infinity; const mid = (y1 + y2) / 2;
+    P.blocks.forEach((b, i) => { if (!b.x.trim()) return; const m = els[i].offsetTop + els[i].offsetHeight / 2; if (Math.abs(m - mid) < d) { d = Math.abs(m - mid); best = i; } });
+    if (best >= 0) got = [best];
+  }
+  if (got.length === 1 && P.blocks[got[0]].t === 'char')      // only the name touched: the whole speech was meant
+    for (let k = got[0] + 1; k < P.blocks.length && /^(dial|paren)$/.test(P.blocks[k].t); k++) if (P.blocks[k].x.trim()) got.push(k);
+  return got;
+}
+function speechList(idx) {               // speech numbers covered, e.g. "3-7"
+  const n = numbers(), out = [];
+  idx.forEach(i => {
+    const t = P.blocks[i].t; if (!/^(char|dial|paren)$/.test(t)) return;
+    let k = i; while (k >= 0 && P.blocks[k].t !== 'char') k--;
+    if (k >= 0 && n[k] && !out.includes(+n[k])) out.push(+n[k]);
+  });
+  const runs = [];
+  out.sort((a, b) => a - b).forEach(x => { const l = runs[runs.length - 1]; if (l && x === l[1] + 1) l[1] = x; else runs.push([x, x]); });
+  return runs.map(r => r[0] === r[1] ? r[0] : r[0] + '-' + r[1]).join(', ');
+}
+function sceneOf(i) { for (let k = i; k >= 0; k--) if (P.blocks[k].t === 'scene' && P.blocks[k].x.trim()) return k; return -1; }
+function wordsOf(idx) {
+  const d = idx.filter(i => P.blocks[i].t === 'dial');
+  return (d.length ? d : idx).map(i => P.blocks[i].x.replace(/\s+/g, ' ').trim()).join(' / ');
+}
+const indexMap = () => { const m = {}; P.blocks.forEach((b, i) => { m[b.id] = i; }); return m; };
+const idxOfTake = (t, m) => t.ids.map(id => m[id]).filter(i => i !== undefined && P.blocks[i].x.trim()).sort((a, b) => a - b);
+const lastTake = () => SH().takes.reduce((a, t) => !a || t.n > a.n ? t : a, null);
+function describe(t) {
+  const idx = idxOfTake(t, indexMap()), sp = speechList(idx);
+  if (!idx.length) return 'Those lines are no longer in the script';
+  if (sp) return (/[-,]/.test(sp) ? 'Speeches ' : 'Speech ') + sp.replace(/-/g, ' to ');
+  return 'Action: ' + P.blocks[idx[0]].x.slice(0, 40);
+}
+
+/* ---------- drawing the lines ---------- */
+function segments(t, m) {                // the line, split where new words have been written in since
+  const idx = idxOfTake(t, m), out = [];
+  if (!idx.length) return out;
+  idx.forEach(i => {
+    const top = els[i].offsetTop, h = els[i].offsetHeight, id = P.blocks[i].id;
+    const a = top + (id === t.ids[0] ? t.f1 * h : 0), z = top + (id === t.ids[t.ids.length - 1] ? t.f2 * h : h);
+    const l = out[out.length - 1];
+    if (l && !P.blocks.slice(l.i + 1, i).some(b => b.x.trim())) { l.z = z; l.i = i; } else out.push({ a, z, i });
+  });
+  return out;
+}
+let drawn = [];                          // the lines on the page, for finding the one you tapped
+const LANE = 24;                         // px between lines drawn over the same words
+function placeX(want, near, lo, hi) {    // the wanted place, or the nearest free one: first to the right, then to the left
+  const free = (x, gap) => near.every(o => Math.abs(o - x) >= gap);
+  want = Math.max(lo, Math.min(hi, want));
+  for (const step of [LANE, LANE / 2, LANE / 4]) {
+    if (free(want, step * 0.8)) return want;
+    for (let x = want + step; x <= hi; x += step) if (free(x, step * 0.8)) return x;
+    for (let x = want - step; x >= lo; x -= step) if (free(x, step * 0.8)) return x;
+  }
+  return want;
+}
+function drawShoot() {
+  if (!shooting || !P) return;
+  let sv = $('shlines');
+  if (!sv) { sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); sv.id = 'shlines'; }
+  if (sv.parentNode !== page) page.appendChild(sv);
+  let dz = $('drawzone');
+  if (!dz) { dz = document.createElement('div'); dz.id = 'drawzone'; bindZone(dz); }
+  if (dz.parentNode !== page) page.appendChild(dz);
+  const takes = SH().takes.slice().sort((a, b) => a.n - b.n), m = indexMap(), c = colBox();
+  const lo = c.left + 6, hi = c.left + c.width - 6;
+  const list = takes.map(t => ({ t, s: segments(t, m) })).filter(x => x.s.length);
+  drawn = [];
+  list.forEach(o => {
+    o.a = o.s[0].a; o.z = o.s[o.s.length - 1].z;
+    const near = drawn.filter(q => o.a < q.z + 24 && o.z > q.a - 24).map(q => q.x);
+    o.x = placeX(c.left + (o.t.x === undefined ? 0.8 : o.t.x) * c.width, near, lo, hi);
+    drawn.push(o);
+  });
+  let h = '';
+  const bar = (cls, x, s) => '<g class="tk ' + cls + '">' + s.map((q, k) => '<line x1="' + x + '" x2="' + x + '" y1="' + q.a + '" y2="' + Math.max(q.z, q.a + 4) + '"/>' +
+    (k === s.length - 1 ? '<line class="cap" x1="' + (x - 7) + '" x2="' + (x + 7) + '" y1="' + q.z + '" y2="' + q.z + '"/>' : '')).join('');
+  drawn.forEach(o => { h += bar(o.t.r || 'open', o.x, o.s) + '<circle cx="' + o.x + '" cy="' + (o.a - 6) + '" r="10.5"/><text x="' + o.x + '" y="' + (o.a - 1.5) + '">' + (+o.t.n) + '</text></g>'; });
+  if (stroke && stroke.moved) h += bar('pre', stroke.x, [{ a: Math.min(stroke.y1, stroke.y2), z: Math.max(stroke.y1, stroke.y2) }]) + '</g>';
+  sv.setAttribute('width', page.clientWidth); sv.setAttribute('height', page.scrollHeight);
+  sv.innerHTML = h;
+  // speeches with a good take
+  const good = new Set(); takes.forEach(t => { if (t.r === 'good') t.ids.forEach(id => good.add(id)); });
+  let cue = -1, n = 0, got = 0;
+  const ok = {};
+  P.blocks.forEach((b, i) => {
+    if (b.t === 'char' && b.x.trim()) { cue = i; n++; ok[i] = null; }
+    else if (b.t === 'dial' && b.x.trim() && cue >= 0) ok[cue] = ok[cue] !== false && good.has(b.id);
+    else if (b.t === 'scene' || b.t === 'action' || b.t === 'trans') cue = -1;
+  });
+  els.forEach((e, i) => { const y = ok[i] === true; if (y) got++; e.classList.toggle('got', y); });
+  $('sh-count').textContent = n ? got + ' of ' + n + ' speeches good' : '';
+  // the words being covered light up
+  const cov = new Set(stroke && stroke.moved ? coveredBy(Math.min(stroke.y1, stroke.y2), Math.max(stroke.y1, stroke.y2)) : openTake ? idxOfTake(openTake, m) : []);
+  els.forEach((e, i) => e.classList.toggle('cov', cov.has(i)));
+}
+
+/* ---------- the finger ---------- */
+const yOf = cy => cy - page.getBoundingClientRect().top;
+let strokeTimer = null;
+function strokeTick() {                  // near the top or bottom, the script moves by itself
+  if (!stroke) return;
+  const top = $('shoottop').getBoundingClientRect().bottom + 40, bot = $('shootbar').getBoundingClientRect().top - 50;
+  const down = stroke.y2 > stroke.y1;
+  const d = stroke.cy > bot && down ? Math.min(14, (stroke.cy - bot) / 5 + 2) : stroke.cy < top && !down ? -Math.min(14, (top - stroke.cy) / 5 + 2) : 0;
+  if (d && stroke.moved) { $('scroller').scrollTop += d; stroke.y2 = yOf(stroke.cy); drawShoot(); }
+  strokeTimer = requestAnimationFrame(strokeTick);
+}
+function bindZone(dz) {                  // the right half
+  dz.addEventListener('pointerdown', e => {
+    if (stroke || e.button > 0) return;
+    e.preventDefault(); closeSheets();
+    try { dz.setPointerCapture(e.pointerId); } catch (x) {}
+    const y = yOf(e.clientY);
+    stroke = { id: e.pointerId, t: Date.now(), y1: y, y2: y, cy: e.clientY, cx: e.clientX, x: e.clientX - page.getBoundingClientRect().left, moved: false };
+    strokeTimer = requestAnimationFrame(strokeTick);
+  });
+  dz.addEventListener('pointermove', e => {
+    if (!stroke || e.pointerId !== stroke.id) return;
+    stroke.cy = e.clientY; stroke.y2 = yOf(e.clientY);
+    const dy = Math.abs(stroke.y2 - stroke.y1);
+    if (dy > 14 && dy > Math.abs(e.clientX - stroke.cx)) stroke.moved = true;       // a sideways brush draws nothing
+    if (stroke.moved) drawShoot();
+  });
+  const done = e => {                    // finger up - or cut short by a call or a palm: what was drawn is kept
+    if (!stroke || e.pointerId !== stroke.id) return;
+    cancelAnimationFrame(strokeTimer);
+    const s = stroke; stroke = null;
+    if (s.moved) { addStroke(Math.min(s.y1, s.y2), Math.max(s.y1, s.y2), s.t, s.x); return; }
+    drawShoot();
+    if (e.type === 'pointerup' && Math.abs(e.clientX - s.cx) < 14) tapLine(e.clientX, e.clientY);
+  };
+  dz.addEventListener('pointerup', done);
+  dz.addEventListener('pointercancel', done);
+}
+function tapLine(cx, cy) {               // tap a line, on either side, to open it
+  const r = page.getBoundingClientRect(), x = cx - r.left, y = cy - r.top;
+  let best = null, d = 22;
+  drawn.forEach(o => { if (y < o.a - 22 || y > o.z + 12) return; const k = Math.abs(o.x - x); if (k < d) { d = k; best = o.t; } });
+  if (best) setTimeout(() => takeSheet(best), 0);
+}
+page.addEventListener('click', e => { if (shooting && e.target.id !== 'drawzone') tapLine(e.clientX, e.clientY); });
+page.addEventListener('contextmenu', e => { if (shooting) e.preventDefault(); });
+function addStroke(y1, y2, at, x) {
+  const idx = coveredBy(y1, y2); if (!idx.length) { drawShoot(); paintBar(); return; }
+  const c = colBox(), a = idx[0], z = idx[idx.length - 1], fr = (i, y) => Math.max(0, Math.min(1, (y - els[i].offsetTop) / els[i].offsetHeight));
+  addTake({ ids: idx.map(i => P.blocks[i].id), f1: idx.length === 1 ? Math.min(fr(a, y1), .5) : fr(a, y1), f2: idx.length === 1 ? Math.max(fr(z, y2), .5) : fr(z, y2),
+    x: Math.max(0, Math.min(1, ((x === undefined ? c.left + c.width * .7 : x) - c.left) / c.width)), said: wordsOf(idx) }, at);
+}
+function addTake(o, at) {
+  const l = lastTake();
+  openTake = Object.assign({ n: l ? l.n + 1 : 1, t: at, t2: Date.now(), r: '', note: '' }, o);
+  SH().takes.push(openTake); saveNow(); drawShoot(); paintBar();
+}
+
+/* ---------- bottom bar ---------- */
+function paintBar() {
+  const msg = $('sh-msg'), bt = $('sh-btns'), l = lastTake();
+  msg.textContent = ''; bt.textContent = ''; msg.className = '';
+  const say = t => { const s = document.createElement('span'); s.className = 'in'; s.textContent = t; msg.appendChild(s); };
+  const small = (t, fn) => { const b = document.createElement('button'); b.textContent = t; b.onclick = fn; msg.appendChild(b); };
+  const big = (t, c, fn) => { const b = document.createElement('button'); b.textContent = t; b.className = c; b.onclick = fn; bt.appendChild(b); };
+  if (openTake) {
+    const t = openTake;
+    say('Take ' + t.n + ': ' + describe(t)); small('Rub out', () => rubOut(t));
+    big('GOOD', 'good', () => rate(t, 'good')); big('NO GOOD', 'ng', () => rate(t, 'ng'));
+  } else if (l) {
+    say('Take ' + l.n + ': ' + RES[l.r] + ', ' + clock(l.t, true)); small('Add a note', () => takeSheet(l));
+    big('SAME AGAIN', 'again', () => sameAgain(l));
+  } else { msg.className = 'big'; say('After each take, draw down the right side through the words just said.'); }
+  document.body.classList.toggle('firstline', !l);       // SCROLL and DRAW labels, until the first line is drawn
+}
+function rate(t, r) {
+  // SAME AGAIN may be tapped before the camera rolls or after the cut; GOOD / NO GOOD always comes after the cut, so that is the time kept
+  if (t.again && openTake === t && !t.r) t.t = t.t2 = Date.now();
+  t.r = r; if (openTake === t) openTake = null;
+  saveNow(); drawShoot(); paintBar();
+}
+function sameAgain(l) {
+  const m = indexMap(), idx = idxOfTake(l, m);
+  if (!idx.length) { toast('Those lines are no longer in the script. Draw a new line.', 3000); return; }
+  addTake({ ids: l.ids.slice(), f1: l.f1, f2: l.f2, x: l.x, said: wordsOf(idx), again: true }, Date.now());
+}
+function rubOut(t) {
+  SH().takes = SH().takes.filter(x => x !== t);
+  SH().tc.forEach(x => { if (x.take === t.n) delete x.take; });      // its timecode reading is still a good one, so it stays in the list
+  const l = lastTake(); if (openTake === t) openTake = l && !l.r ? l : null;      // back to the one before, if that still needs an answer
+  saveNow(); drawShoot(); paintBar(); toast('Take ' + t.n + ' rubbed out');
+}
+
+/* ---------- one take: when it was logged, change it, add a note ---------- */
+function takeSheet(t) {
+  const notes = () => t.note ? t.note.split('; ') : [];
+  const free = notes().filter(x => !NOTE_CHIPS.includes(x)).join('; ');
+  const d = new Date(t.t), tc = tcFor(t.t);
+  panel('<div class="tkhead"><h3>Take ' + (+t.n) + '</h3><div class="when"><b>' + esc(clock(t.t, true)) + '</b><small>' + esc(dayOf(t.t)) + '</small></div></div>' +
+    '<div>' + esc(describe(t)) + (tc ? '<div class="tctag">Timecode <b>' + esc(tc) + '</b></div>' : '') + '</div>' +
+    '<div class="two"><button class="good" data-r="good">GOOD</button><button class="ng" data-r="ng">NO GOOD</button></div>' +
+    '<div class="say"><button id="tk-mic" aria-label="Speak a note" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22M8.5 22h7"/></svg><span>SPEAK</span></button>' +
+    '<button id="tk-tc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5a2 2 0 0 1 2-2h2.5L9 4h6l1.5 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.8"/></svg><span></span></button></div>' +
+    '<div id="tk-hint"></div><textarea id="tk-note" rows="2" aria-label="Anything else" placeholder="Anything else">' + esc(free) + '</textarea>' +
+    '<div class="chips">' + NOTE_CHIPS.map(c => '<button data-c="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' +
+    '<details><summary>Logged late? Change the time</summary><input id="tk-time" aria-label="Time it was shot" type="time" step="1" value="' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':') + '"></details>',
+    [{ label: 'Rub out', cls: 'danger', fn: () => { micOff(); ask('Rub out take ' + (+t.n) + '?', 'Rub out', () => rubOut(t)); return false; } },
+     { label: 'Done', cls: 'light', fn: () => {
+       keep(); micOff();
+       const v = $('tk-time').value.split(':').map(Number);
+       if (v.length >= 2 && v.every(x => !isNaN(x))) {
+         const nd = new Date(t.t); nd.setHours(v[0], v[1], v[2] || 0, 0);
+         if (Math.floor(nd / 1000) !== Math.floor(t.t / 1000)) { t.t = +nd; t.moved = true; saveNow(); }
+       }
+       drawShoot(); paintBar();
+     } }]);
+  const rs = [...document.querySelectorAll('#panel-body .two button')], chips = [...document.querySelectorAll('#panel-body .chips button')], box = $('tk-note');
+  const keep = () => {                   // the note saves as it changes, so nothing is lost if the panel goes away
+    const other = box.value.replace(/\s+/g, ' ').trim();
+    t.note = chips.filter(b => b.classList.contains('on')).map(b => b.dataset.c).concat(other ? [other] : []).join('; '); saveNow();
+  };
+  const pr = () => rs.forEach(b => b.classList.toggle('on', b.dataset.r === t.r));
+  rs.forEach(b => b.onclick = () => { rate(t, b.dataset.r); pr(); }); pr();
+  chips.forEach(b => { b.classList.toggle('on', notes().includes(b.dataset.c)); b.onclick = () => { b.classList.toggle('on'); keep(); }; });
+  box.oninput = keep;
+  // the red button: a photo of the timecode, tagged to this take. Once tagged, it shows the numbers and opens them
+  const tag = SH().tc.find(x => x.take === t.n), tb = $('tk-tc');
+  tb.lastChild.textContent = !tag ? 'TIMECODE' : tcOk(tag.tc) ? tcShow(tag.tc) : 'TYPE NUMBERS';
+  tb.classList.toggle('on', !!tag);
+  tb.onclick = () => {
+    keep(); micOff();
+    if (tag) { tcEdit(tag, () => takeSheet(t)); return; }
+    if (matchMedia('(pointer: coarse)').matches) tcCamera('line', t.n);              // phone or iPad: straight to the camera
+    else tcAdd('line', Date.now(), null, t.n);                                        // laptop: type the numbers, timed from this click
+  };
+  micFor(box, $('tk-mic'), $('tk-hint'), keep);
+}
+
+/* ---------- the mic: speech goes into the note box as words ----------
+   The installed app uses the browser's own speech recognition. The tryout page has to ask Claude for it instead. */
+let micDict = null, micOff = () => {};
+const micReady = TRYOUT && window.claude && window.claude.use ? window.claude.use('dictation').then(d => (micDict = d), () => null) : Promise.resolve(null);
+function micFor(box, btn, hint, changed) {
+  let base = '', done = '', on = false, off = [];
+  const put = live => { box.value = (base + (base && (done || live) ? ' ' : '') + (done + live).trim()).trim(); box.scrollTop = box.scrollHeight; changed(); };
+  const show = v => { on = v; btn.classList.toggle('on', v); btn.lastChild.textContent = v ? 'STOP' : 'SPEAK'; hint.textContent = v ? 'Listening...' : ''; };
+  const begin = () => { base = box.value.trim(); done = ''; };
+  const fail = why => { show(false); hint.textContent = why; };
+  const NO = 'The microphone is blocked. Allow it for this page in the browser settings.', BAD = 'The mic could not hear or had no signal. Tap SPEAK to try again.';
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!TRYOUT && SR) {
+    let rec = null; btn.hidden = false;
+    btn.onclick = () => {
+      if (on) { rec.stop(); return; }
+      begin(); rec = new SR(); rec.lang = 'en-GB'; rec.interimResults = true; rec.continuous = !/Android/i.test(navigator.userAgent);   // Android repeats words in continuous mode, so there it stops at a pause
+      rec.onresult = e => { let f = '', l = ''; for (const q of e.results) { if (q.isFinal) f += q[0].transcript; else l += q[0].transcript; } done = f; put(l); };
+      rec.onerror = e => fail(e.error === 'not-allowed' ? NO : BAD); rec.onend = () => { if (on) show(false); };
+      try { rec.start(); show(true); } catch (e) { fail(BAD); }
+    };
+    micOff = () => { if (rec) { rec.onresult = null; try { rec.stop(); } catch (e) {} } micOff = () => {}; };
+    return;
+  }
+  const none = () => { hint.textContent = TRYOUT ? 'No SPEAK button here: this tryout only has it in Chrome or Edge. Use the mic on your keyboard for now.' : 'This browser cannot turn speech into words. Use the mic on your keyboard.'; };
+  const ready = d => {
+    if (!btn.isConnected) return;
+    if (!d) { none(); return; }
+    hint.textContent = ''; btn.hidden = false;
+    off = [d.onPartial(e => { if (on) put(e.text); }), d.onFinal(e => { done += e.text; put(''); }),
+      d.onState(e => { if (e.state === 'listening') show(true); else if (e.state === 'idle' && on) show(false); })];
+    btn.onclick = () => {
+      if (on) { d.stop().catch(() => {}); return; }
+      begin(); hint.textContent = 'Starting...';
+      d.start().catch(e => fail(e && e.code === 'not_granted' ? NO : e && (e.code === 'dismissed' || e.code === 'stopped') ? '' : BAD));
+    };
+    micOff = () => { off.forEach(f => f()); d.stop().catch(() => {}); micOff = () => {}; };
+  };
+  if (micDict) ready(micDict); else { const w = setTimeout(none, 4000); micReady.then(d => { clearTimeout(w); ready(d); }); }
+}
+function takesPanel() {
+  closeSheets();
+  const l = SH().takes.slice().sort((a, b) => b.n - a.n);
+  panel('<h3>Takes</h3>' + (l.length ? l.map(t => '<button class="tkrow" data-n="' + (+t.n) + '"><b>' + (+t.n) + '</b><span>' + esc(describe(t)) +
+    '<small>' + esc(dayOf(t.t) + ', ' + clock(t.t, true) + (t.note ? ' - ' + t.note : '')) + '</small></span><i class="' + (t.r === 'good' || t.r === 'ng' ? t.r : '') + '">' + RES[t.r || ''] + '</i></button>').join('') : '<p>No lines drawn yet.</p>'));
+  document.querySelectorAll('.tkrow[data-n]').forEach(b => b.onclick = () => takeSheet(l.find(t => t.n === +b.dataset.n)));
+}
+
+/* ---------- timecode: one photo each time the kit is switched on gives every line its timecode ---------- */
+const tcDigits = s => String(s || '').replace(/\D/g, '').slice(0, 8);
+const tcShow = s => tcDigits(s).replace(/(\d\d)(?=\d)/g, '$1:');
+const nomFps = () => Math.round(+SH().fps);
+function tcOk(s) { const d = tcDigits(s); return d.length === 8 && +d.slice(0, 2) < 24 && +d.slice(2, 4) < 60 && +d.slice(4, 6) < 60 && +d.slice(6, 8) < nomFps(); }
+const tcSecs = s => { const d = tcDigits(s); return +d.slice(0, 2) * 3600 + +d.slice(2, 4) * 60 + +d.slice(4, 6) + +d.slice(6, 8) / nomFps(); };
+const tcRate = () => { const f = +SH().fps; return f === 23.976 || f === 29.97 ? 1000 / 1001 : 1; };   // these run slightly slow against a clock
+function secsTc(s) {
+  s = ((s % 86400) + 86400) % 86400; const n = nomFps(); let f = Math.floor(s * n + 1e-6);
+  const p = [Math.floor(f / n / 3600) % 24, Math.floor(f / n / 60) % 60, Math.floor(f / n) % 60, f % n];
+  return p.map(pad).join(':');
+}
+/* Readings are grouped into runs: a run begins at Start of day or Back from break and ends at a break or the end of the day.
+   Nothing is carried across a break, in case the kit was switched off. */
+function tcRuns() {
+  const runs = [];
+  SH().tc.slice().sort((a, b) => a.at - b.at).forEach(x => {
+    const opens = x.kind === 'start' || x.kind === 'back', shuts = x.kind === 'break' || x.kind === 'end';
+    let l = runs[runs.length - 1];
+    if (opens || !l || l.shut) { l = { list: [], from: opens ? x.at : -Infinity, to: Infinity, shut: false }; runs.push(l); }
+    l.list.push(x);
+    if (shuts) { l.shut = true; l.to = x.at; }
+  });
+  runs.forEach((r, k) => { if (r.from === -Infinity && k) r.from = runs[k - 1].to; if (r.to === Infinity && runs[k + 1]) r.to = runs[k + 1].list[0].at; });
+  return runs;
+}
+function tcFor(t) {
+  const GRACE = 10 * 60000;              // a line drawn just after the break photo still belongs to the run before
+  const rs = tcRuns();
+  const r = rs.find(x => t >= x.from && t <= x.to) || rs.slice().reverse().find(x => t > x.to && t <= x.to + GRACE);
+  if (!r) return '';
+  // worked out from the nearest reading, so a line tagged with its own timecode uses that one
+  const a = r.list.filter(x => tcOk(x.tc)).sort((x, y) => Math.abs(t - x.at) - Math.abs(t - y.at))[0];
+  if (!a || Math.abs(t - a.at) > 20 * 3600000) return '';
+  return secsTc(tcSecs(a.tc) + (t - a.at) / 1000 * tcRate());
+}
+function tcDrift(r, b) {                 // seconds this reading is away from where the one before it says it should be
+  const g = r.list.filter(x => tcOk(x.tc)), a = g[g.indexOf(b) - 1]; if (!a) return 0;
+  const d = tcSecs(b.tc) - tcSecs(a.tc) - (b.at - a.at) / 1000 * tcRate();
+  return ((d + 43200) % 86400 + 86400) % 86400 - 43200;
+}
+const tcName = x => x.take ? 'Take ' + (+x.take) : TC_KINDS[x.kind] || 'Timecode';
+/* the photos stay on this device, in their own store */
+const PIX = {};
+function pixDb(mode, fn) {
+  return new Promise((res, rej) => {
+    let o; try { o = indexedDB.open('scriptwriter-shoot', 1); } catch (e) { rej(e); return; }
+    o.onupgradeneeded = () => o.result.createObjectStore('pix'); o.onerror = () => rej(o.error);
+    o.onsuccess = () => { const q = fn(o.result.transaction('pix', mode).objectStore('pix')); q.onsuccess = () => { res(q.result); o.result.close(); }; q.onerror = () => rej(q.error); };
+  });
+}
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = new Image(); await new Promise((r, j) => { im.onload = r; im.onerror = j; im.src = url; });
+    const k = Math.min(1, 1200 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', .8);
+  } finally { URL.revokeObjectURL(url); }
+}
+function tcPanel() {
+  closeSheets();
+  const s = SH(), l = s.tc.slice().sort((a, b) => a.at - b.at), runs = tcRuns();
+  panel('<h3>Timecode</h3><p>Take a photo of the timecode each time the kit is switched on. You can type the numbers in later.</p>' +
+    '<div class="two">' + Object.keys(TC_KINDS).map(k => '<button data-k="' + k + '">' + TC_KINDS[k] + '</button>').join('') + '</div>' +
+    l.map(x => { const r = runs.find(q => q.list.includes(x)), d = tcDrift(r, x);
+      return '<button class="tkrow" data-id="' + esc(x.id) + '"><span>' + esc(tcName(x)) + '<small>' + esc(dayOf(x.at) + ', ' + clock(x.at, true)) + '</small>' +
+        (Math.abs(d) > 2 ? '<small class="warn">' + Math.round(Math.abs(d)) + ' seconds out from the reading before it. Check both, or the kit may have been switched off.</small>' : '') +
+        '</span><i>' + (tcOk(x.tc) ? esc(tcShow(x.tc)) : 'Type it in') + '</i></button>'; }).join('') +
+    '<label for="tc-fps">Frame rate of the timecode</label><select id="tc-fps">' + FPS.map(f => '<option' + (f === String(s.fps) ? ' selected' : '') + '>' + f + '</option>').join('') + '</select>');
+  $('tc-fps').onchange = e => { s.fps = e.target.value; s.fpsSet = true; saveNow(); tcPanel(); };
+  document.querySelectorAll('#panel-body [data-k]').forEach(b => b.onclick = () => tcNew(b.dataset.k));
+  document.querySelectorAll('#panel-body [data-id]').forEach(b => b.onclick = () => tcEdit(s.tc.find(x => x.id === b.dataset.id), tcPanel));
+}
+function tcNew(kind) {
+  panel('<h3>' + TC_KINDS[kind] + '</h3><p>Photograph the timecode display. If you cannot, read the numbers out loud, tap <b>No photo</b> at that moment and type them.</p>',
+    [{ label: 'Cancel', cls: '', fn: () => { tcPanel(); return false; } },
+     { label: 'No photo', cls: '', fn: () => { tcAdd(kind, Date.now()); return false; } },
+     { label: 'Take the photo', cls: 'accent', fn: () => { tcCamera(kind); return false; } }]);
+}
+function tcCamera(kind, take) { const i = $('tcpic'); i.value = ''; i.dataset.k = kind; i.dataset.take = take || ''; i.click(); }
+function tcAdd(kind, at, pic, take) {
+  const x = { id: uid(), kind, at, tc: '' }, t = take && SH().takes.find(q => q.n === take);
+  if (t) x.take = take;
+  if (pic) { PIX[x.id] = pic; pixDb('readwrite', st => st.put(pic, x.id)).catch(() => {}); x.pic = true; }
+  SH().tc.push(x); saveNow();
+  if (t && pic) { takeSheet(t); $('tk-hint').textContent = 'Photo saved. Type the numbers when you have time.'; }   // no typing on set
+  else tcEdit(x, t ? () => takeSheet(t) : tcPanel);
+}
+$('tcpic').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  // a photo carries the time it was taken; if it does not look like one just taken, use it but show the time to check
+  const now = Date.now(), at = f.lastModified && f.lastModified <= now && now - f.lastModified < 7 * 86400000 ? f.lastModified : now;
+  let pic = null; try { pic = await shrink(f); } catch (x) { toast('That photo could not be read. Type the numbers instead.', 3500); }
+  tcAdd(e.target.dataset.k, at, pic, +e.target.dataset.take || 0);
+};
+async function tcEdit(x, back) {           // back: where to go afterwards
+  const d = new Date(x.at);
+  const drop = () => { SH().tc = SH().tc.filter(q => q !== x); pixDb('readwrite', st => st.delete(x.id)).catch(() => {}); saveNow(); };
+  panel('<h3>' + esc(x.take ? tcName(x) + ': timecode' : tcName(x)) + '</h3><div id="tc-pic"></div><label for="tc-in">Timecode (8 numbers)</label><input id="tc-in" class="tcin" inputmode="numeric" autocomplete="off" placeholder="00:00:00:00" value="' + esc(tcShow(x.tc)) + '">' +
+    '<label for="tc-at">Time it was taken</label><input id="tc-at" type="time" step="1" value="' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':') + '">',
+    [{ label: 'Delete', cls: 'danger', fn: () => { ask('Delete this timecode reading?', 'Delete', () => { drop(); setTimeout(back, 0); }); return false; } },
+     { label: x.pic || x.tc ? 'Later' : 'Cancel', cls: '', fn: () => { if (!x.pic && !x.tc) drop(); back(); return false; } },
+     { label: 'Save', cls: 'accent', fn: () => {
+       if (!tcOk($('tc-in').value)) { toast('That needs 8 numbers, like 14:32:10:05. The last two must be under ' + nomFps() + '.', 3500); return false; }
+       x.tc = tcDigits($('tc-in').value);
+       const v = $('tc-at').value.split(':').map(Number);
+       if (v.length >= 2 && v.every(q => !isNaN(q))) { const nd = new Date(x.at); nd.setHours(v[0], v[1], v[2] || 0, 0); if (Math.floor(nd / 1000) !== Math.floor(x.at / 1000)) x.at = +nd; }
+       saveNow(); back(); return false;
+     } }]);
+  const i = $('tc-in'); i.oninput = () => { i.value = tcShow(i.value); };
+  if (x.pic) {
+    let p = PIX[x.id]; if (!p) { try { p = await pixDb('readonly', st => st.get(x.id)); } catch (e) {} }
+    if (p && $('tc-pic')) { const im = new Image(); im.className = 'tcpic'; im.alt = 'Timecode photo'; im.src = p; $('tc-pic').appendChild(im); }
+  }
+}
+
+/* ---------- the shoot log: one file for finding the clips in Resolve ---------- */
+function shootCsv() {
+  const n = numbers(), m = indexMap(), l = SH().takes.slice().sort((a, b) => a.t - b.t);
+  // a cell that starts with = + - @ could be run as a sum by a spreadsheet
+  const cell = v => { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const rows = [['Take', 'Result', 'Date', 'Clock time', 'Timecode', 'Scene', 'Scene heading', 'Speeches', 'Characters', 'Words', 'Note', 'Check']];
+  l.forEach((t, k) => {
+    const idx = idxOfTake(t, m), sc = idx.length ? sceneOf(idx[0]) : -1, who = [];
+    idx.forEach(i => { let c = i; while (c >= 0 && P.blocks[c].t !== 'char') c--; if (/^(char|dial|paren)$/.test(P.blocks[i].t) && c >= 0) { const w = baseName(P.blocks[c].x); if (!who.includes(w)) who.push(w); } });
+    const words = (t.said.match(/\S+/g) || []).length, prev = l[k - 1], gap = prev ? (t.t - prev.t) / 1000 : Infinity, chk = [], d = new Date(t.t);
+    if (gap < Math.max(8, words / 4) && !t.moved) chk.push('Drawn ' + Math.round(gap) + 's after take ' + prev.n + ', so the time may be late');
+    if (t.moved) chk.push('Time typed in by hand');
+    const tc = tcFor(t.t); if (!tc) chk.push('No timecode');
+    if (!t.r) chk.push('Not marked good or no good');
+    rows.push([t.n, t.r ? RES[t.r] : '', d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), clock(t.t, true), tc,
+      sc >= 0 ? n[sc] : '', sc >= 0 ? P.blocks[sc].x.toUpperCase() : '', speechList(idx).replace(/-/g, ' to '), who.join(', '), t.said, t.note, chk.join('; ')]);
+  });
+  return '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+function logPanel() {
+  closeSheets();
+  const k = SH().takes.length; if (!k) { toast('No lines drawn yet.'); return; }
+  const un = SH().tc.filter(x => !tcOk(x.tc)).length, no = SH().takes.filter(t => !tcFor(t.t)).length;
+  panel('<h3>Save the shoot log</h3><p>' + k + (k === 1 ? ' take' : ' takes') + ', with the time, the words and good or no good for each. Send it to your laptop and Claude uses it to find the clips.</p>' +
+    (no ? '<p class="warn">' + no + (no === 1 ? ' take has' : ' takes have') + ' no timecode yet' + (un ? ': ' + un + ' photo' + (un === 1 ? ' still needs its' : 's still need their') + ' numbers typed in' : '') + '. The clock time is saved either way.</p>' : ''),
+    [{ label: 'Close', cls: '' },
+     { label: 'Copy as text', cls: '', fn: () => { const t = shootCsv().slice(1); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied'), () => toast('This browser would not copy it. Use Save file.', 3000)); return false; } },
+     { label: 'Save file', cls: 'accent', fn: () => { giveFile(fileName(' shoot log.csv'), shootCsv(), 'text/csv'); } }]);
+}
+
+/* ---------- top bar ---------- */
+function paintScene() {
+  if (!shooting || !P || !els.length) return;
+  const bar = $('shoottop').getBoundingClientRect().bottom, y = $('scroller').scrollTop + bar + 60 - page.offsetTop;
+  const k = sceneOf(blockAt(Math.max(0, y)));
+  const b = $('sh-scene'); b.textContent = '';
+  if (k < 0) { b.textContent = 'Scenes'; return; }
+  const n = document.createElement('b'); n.textContent = numbers()[k]; b.append(n, P.blocks[k].x.toUpperCase());
+}
+let sceneQueued = false;
+$('scroller').addEventListener('scroll', () => { if (shooting && !sceneQueued) { sceneQueued = true; requestAnimationFrame(() => { sceneQueued = false; paintScene(); }); } }, { passive: true });
+$('shootbtn').onclick = enterShoot;
+$('sh-scene').onclick = () => { const box = $('scenes'), h = box.hidden; closeSheets(); if (!h) return; renderScenes(); box.hidden = false; box.scrollTop = 0; };
+$('sh-more').onclick = () => { const h = $('shootmenu').hidden; closeSheets(); $('shootmenu').hidden = !h; };
+$('sh-takes').onclick = takesPanel;
+$('sh-tc').onclick = tcPanel;
+$('sh-log').onclick = logPanel;
+$('sh-size').onclick = () => { ui.size = ((ui.size || 0) + 1) % 3; saveUI(); applySize(); sizeAll(); queueHL(); toast(['Small', 'Medium', 'Large'][ui.size] + ' text'); };
+$('sh-leave').onclick = () => { closeSheets(); leaveShoot(); };

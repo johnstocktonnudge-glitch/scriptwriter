@@ -1,0 +1,107 @@
+/* SHOOT mode: the script is locked, and lines are drawn on it with a finger.
+   Everything here only applies while body has the class "shoot". */
+#shootbtn { background: #1e7d3c; color: #fff; font-weight: 800; letter-spacing: .04em; }
+body.shoot { --th: 116px; background: #2b2b2b; }
+body.shoot #top, body.shoot #types, body.shoot #suggest, body.shoot #hltools, body.shoot #fsbar, body.shoot #hl { display: none !important; }
+body:not(.shoot) #shoottop, body:not(.shoot) #shootbar, body:not(.shoot) #shootmenu  { display: none !important; }
+
+body.shoot #page { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* the right half draws, the left half scrolls: a faint tint and edge show which is which */
+#drawzone { position: absolute; z-index: 4; top: 0; bottom: 0; left: 50%; right: calc((100% - 100vw) / 2); touch-action: none; cursor: crosshair;
+  background: rgba(255, 212, 0, .07); border-left: 1.5px dashed rgba(150, 120, 0, .45); }
+body.firstline #shoothint { display: flex; }
+#shoothint { display: none; position: fixed; z-index: 12; left: 0; right: 0; bottom: calc(var(--th) + 14px); pointer-events: none; justify-content: space-around; }
+#shoothint span { width: 50%; text-align: center; } #shoothint b { display: inline-block; background: #222; color: #fff; border-radius: 12px; padding: 8px 14px; font-size: 17px; letter-spacing: .04em; }
+#shoothint .d b { background: #ffd400; color: #111; }
+body:not(.shoot) #shoothint { display: none !important; }
+body.shoot .blk textarea { pointer-events: none; }
+body.shoot .blk textarea::placeholder { color: transparent; }
+body.shoot .blk.focus { background: none; }
+body.shoot .num.r { display: none; }
+body.shoot .blk { transition: background .1s; }
+body.shoot .blk.cov { background: #ffe98a; }
+/* speech numbers fill in green once a GOOD take covers the speech */
+body.shoot .t-char.got .num { background: #1e7d3c; color: #fff; border-radius: 4px; text-align: center; }
+
+/* the lines */
+#shlines { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 3; }
+.tk line { stroke-width: 5; stroke-linecap: round; stroke-opacity: .72; }
+.tk .cap { stroke-width: 4; }
+.tk circle { stroke: #fff; stroke-width: 1.5; }
+.tk text { font: 800 12px system-ui, sans-serif; text-anchor: middle; fill: #fff; }
+.tk.good line { stroke: #1e8a41; } .tk.good circle { fill: #1a7a39; }
+.tk.ng line { stroke: #c0271b; stroke-dasharray: 2 10; stroke-opacity: .9; } .tk.ng .cap { stroke-dasharray: none; } .tk.ng circle { fill: #c0271b; }
+.tk.open line { stroke: #222; } .tk.open circle { fill: #222; }
+.tk.pre line { stroke: #111; stroke-width: 7; }
+
+/* top bar */
+#shoottop { position: fixed; top: 0; left: 0; right: 0; z-index: 20; display: flex; align-items: center; gap: 8px;
+  padding: max(6px, env(safe-area-inset-top)) 8px 6px; background: #14301d; color: #fff; }
+#shoottop .pill { min-height: 46px; font-size: 16px; }
+#sh-scene { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; font-weight: 700; background: #24492f; }
+#sh-scene b { color: #ffb4aa; margin-right: 6px; }
+#sh-count { flex: none; font-size: 14px; color: #cfe5d5; white-space: nowrap; }
+#sh-more { flex: none; min-width: 50px; background: #24492f; font-size: 20px; padding: 6px 12px; }
+#shootmenu { right: 8px; top: 62px; display: flex; flex-direction: column; gap: 6px; min-width: 270px; }
+#shootmenu .pill { text-align: left; min-height: 48px; font-size: 16px; }
+#shootmenu hr { width: 100%; border: 0; border-top: 1px solid #444; margin: 4px 0; }
+body.shoot #scenes { top: 62px; max-height: calc(100% - 200px); }
+body.shoot #scenes .grip { display: none; }
+
+/* bottom bar: the only buttons needed on set */
+#shootbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: #1c1c1c; color: #fff;
+  padding: 8px 10px max(10px, env(safe-area-inset-bottom)); min-height: 116px; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+#sh-msg { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 16px; min-height: 30px; text-align: center; }
+#sh-msg.big { font-size: 20px; font-weight: 700; line-height: 1.3; }
+#sh-msg .in { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sh-msg.big .in { white-space: normal; }
+#sh-msg button { flex: none; font: 600 15px system-ui, sans-serif; color: #fff; background: #444; border: 0; border-radius: 8px; padding: 8px 14px; min-height: 40px; }
+#sh-btns { display: flex; gap: 10px; max-width: 760px; width: 100%; margin: 0 auto; }
+#sh-btns button { flex: 1; min-height: 62px; border: 0; border-radius: 14px; font: 800 22px system-ui, sans-serif; letter-spacing: .03em; color: #fff; cursor: pointer; }
+#sh-btns button:active { transform: translateY(2px); }
+#sh-btns .good { background: #1e8a41; } #sh-btns .ng { background: #c0271b; } #sh-btns .again { background: #f4f1e4; color: #111; }
+
+/* panels */
+.tkhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.tkhead h3 { font-size: 22px; } .tkhead .when { text-align: right; } .tkhead .when b { font-size: 26px; font-variant-numeric: tabular-nums; line-height: 1; } .tkhead .when small { display: block; color: #bbb; }
+.say { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; margin-top: 10px; }
+#panel-body #tk-note { resize: none; display: block; }
+#tk-mic, #tk-tc { border: 0; border-radius: 14px; font: 800 16px system-ui, sans-serif; letter-spacing: .02em; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 84px; padding: 8px 4px; cursor: pointer; }
+#tk-mic { background: #ffd400; color: #111; } #tk-tc { background: #d3281b; color: #fff; }
+.say svg { width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } #tk-mic rect { fill: currentColor; }
+#tk-mic.on { background: #fff; color: #c0271b; } #tk-tc.on { box-shadow: inset 0 0 0 3px #fff; }
+.tctag { margin-top: 4px; font-size: 17px; } .tctag b { color: #ff9a8f; font-size: 20px; font-variant-numeric: tabular-nums; }
+#tk-hint { font-size: 14px; color: #ffcf66; padding: 5px 0; min-height: 10px; }
+#panel-body summary { cursor: pointer; padding: 10px 0; color: #bbb; font-size: 14px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.two button, .chips button { font: 700 16px system-ui, sans-serif; color: #eee; background: #444; border: 2px solid transparent; border-radius: 10px; min-height: 48px; cursor: pointer; padding: 6px 10px; }
+.two .good.on { background: #1e8a41; border-color: #fff; } .two .ng.on { background: #c0271b; border-color: #fff; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.chips button { font-weight: 600; font-size: 15px; min-height: 44px; }
+.chips button.on { background: #ffd86b; color: #111; }
+.tkrow { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; background: #333; color: #eee; border: 0; border-radius: 10px; padding: 10px 12px; margin-bottom: 6px; font: 15px/1.35 system-ui, sans-serif; cursor: pointer; }
+.tkrow b { flex: none; font-size: 20px; min-width: 1.6em; }
+.tkrow span { flex: 1; min-width: 0; } .tkrow small { display: block; color: #bbb; }
+.tkrow i { flex: none; font-style: normal; font-weight: 800; font-size: 13px; padding: 3px 8px; border-radius: 6px; background: #555; }
+.tkrow i.good { background: #1e8a41; } .tkrow i.ng { background: #c0271b; }
+.warn { color: #ffcf66; }
+#panel-body .tcin { font: 700 28px "Courier New", monospace; text-align: center; letter-spacing: .06em; }
+#panel-body img.tcpic { display: block; width: 100%; max-height: 38vh; object-fit: contain; background: #000; border-radius: 8px; margin: 8px 0; }
+#panel-body select { font: 16px system-ui, sans-serif; padding: 10px; border-radius: 8px; border: 1px solid #555; background: #111; color: #eee; }
+
+@media (max-width: 600px) { #sh-count { display: none; } }
+
+/* phone on its side: one slim row along the bottom */
+@media (max-height: 480px) {
+  body.shoot { --th: 64px; }
+  #shootbar { min-height: 64px; flex-direction: row; align-items: center; padding-top: 6px; padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  #sh-msg { flex: 1; min-width: 0; } #sh-msg.big { font-size: 17px; }
+  #sh-btns { flex: 1.2; } #sh-btns:empty { display: none; }
+  #sh-btns button { min-height: 50px; font-size: 18px; }
+}
+
+/* a take: Done is always in view, however small the phone */
+body.shoot #panel-box:has(.tkhead) { padding-bottom: 0; }
+body.shoot #panel-box:has(.tkhead) #panel-buttons { position: sticky; bottom: 0; margin: 0 -16px; padding: 10px 16px 12px; background: #262626; border-top: 1px solid #444; }
+body.shoot #panel-box:has(.tkhead) #panel-buttons .pill { min-height: 46px; padding: 9px 20px; }
+@media (max-width: 480px) { .tkhead h3 { margin: 0 !important; } .chips { gap: 6px; margin: 8px 0; } .chips button { font-size: 14px; min-height: 40px; padding: 4px 9px; } #tk-note { min-height: 0; } #tk-mic, #tk-tc { min-height: 76px; } #panel-body label { margin-top: 6px; } }

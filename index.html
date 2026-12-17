@@ -11,6 +11,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="shoot.css">
 <title>ScriptWriter</title>
 </head>
 <body>
@@ -21,6 +22,7 @@
   <button id="filebtn" class="pill file" aria-label="File: save, close, open"><span id="pjname"></span> <b>&#9662;</b></button>
   <span class="grow"></span>
   <span id="pages"></span>
+  <button id="shootbtn" class="pill">SHOOT</button>
   <button id="hlbtn" class="pill" aria-label="Highlight"><span class="l">Highlight</span><span class="s">HL</span></button>
   <button id="hltoolsbtn" class="pill" aria-label="Pen and eraser" hidden>&#9998;</button>
   <button id="undo" class="pill" aria-label="Undo">&#8630;</button>
@@ -30,6 +32,7 @@
 </header>
 
 <div id="menu" class="sheet" hidden>
+  <button id="m-pdf" class="pill">Make the PDF</button>
   <button id="m-fs" class="pill">Full screen</button>
   <button id="m-title" class="pill">Title page</button>
   <button id="m-size" class="pill">Text size</button>
@@ -100,6 +103,27 @@
   <button data-t="trans">Trans</button>
 </nav>
 
+<!-- SHOOT mode: everything the person on set sees -->
+<header id="shoottop">
+  <button id="sh-scene" class="pill">Scenes</button>
+  <span id="sh-count"></span>
+  <button id="sh-more" class="pill" aria-label="More">&#8943;</button>
+</header>
+<div id="shootmenu" class="sheet" hidden>
+  <button id="sh-takes" class="pill">List of takes</button>
+  <button id="sh-tc" class="pill">Timecode</button>
+  <button id="sh-log" class="pill">Save the shoot log</button>
+  <button id="sh-size" class="pill">Text size</button>
+  <hr>
+  <button id="sh-leave" class="pill">Back to writing</button>
+</div>
+<div id="shoothint" aria-hidden="true"><span><b>&#8597; SCROLL</b></span><span class="d"><b>DRAW &#8595;</b></span></div>
+<nav id="shootbar">
+  <div id="sh-msg" role="status"></div>
+  <div id="sh-btns"></div>
+</nav>
+<input type="file" id="tcpic" accept="image/*" capture="environment" hidden>
+
 <!-- Pop-up panels -->
 <div id="panel" hidden>
   <div id="panel-box">
@@ -115,5 +139,7 @@
 <style id="printhead"></style>
 
 <script src="app.js"></script>
+<script src="shoot.js"></script>
+<script>go();</script>
 </body>
 </html>

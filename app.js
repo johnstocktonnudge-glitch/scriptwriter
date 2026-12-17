@@ -1,8 +1,9 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver17';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver18';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
+const TRYOUT = false;               // true only for a private tryout page inside Claude: no PDF printing or updates there
 const $ = id => document.getElementById(id);
 
 /* ---------- script elements ---------- */
@@ -23,11 +24,13 @@ const TAB_BACK = { action: 'scene', scene: 'trans', trans: 'char', char: 'action
 const UPPER = { scene: 1, char: 1, trans: 1 };
 
 /* ---------- storage (per device) ---------- */
+let mem = null;                                          // used only where the browser blocks storage (then nothing is kept after closing)
+try { localStorage.setItem('scriptwriter.test', '1'); localStorage.removeItem('scriptwriter.test'); } catch (e) { mem = {}; }
 const ls = {
-  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-  set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
-  del(k) { try { localStorage.removeItem(k); } catch (e) {} },
-  json(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
+  get(k) { if (mem) return k in mem ? mem[k] : null; try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { if (mem) { mem[k] = v; return true; } try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
+  del(k) { if (mem) { delete mem[k]; return; } try { localStorage.removeItem(k); } catch (e) {} },
+  json(k, d) { try { return JSON.parse(ls.get(k)) || d; } catch (e) { return d; } }
 };
 const IDX = 'scriptwriter.index', PK = id => 'scriptwriter.p.' + id, UIK = 'scriptwriter.ui';
 let index = ls.json(IDX, { current: null, list: [] });   // list of {id, name, updated}
@@ -68,6 +71,8 @@ function openProject(id, focusEnd) {
   $('pjname').textContent = P.name;
   $('home').hidden = true;
   render(); applyHlShow();
+  applyShoot(!!P.shooting);                              // opens straight back into SHOOT if that is where it was left
+  if (shooting) { $('scroller').scrollTop = 0; paintScene(); return true; }
   focusBlock(focusEnd ? P.blocks.length - 1 : 0, focusEnd ? 'end' : 0, true);
   return true;
 }
@@ -121,6 +126,7 @@ function removeBlock(i) {
 }
 function focusBlock(i, caret, center) {
   i = Math.max(0, Math.min(i, P.blocks.length - 1));
+  if (shooting) { showBlock(i); return; }                 // SHOOT: go there, but never put the cursor in the script
   const ta = taOf(i); if (!ta) return;
   ta.focus({ preventScroll: true });
   const pos = caret === 'end' ? ta.value.length : (caret || 0);
@@ -160,6 +166,7 @@ function drawHL() {
   svg.innerHTML = lines.map(l => '<line' + (l.pre ? ' class="pre"' : '') + ' x1="' + l.x1 + '" y1="' + l.y1 + '" x2="' + l.x2 + '" y2="' + l.y2 +
     '" stroke-width="' + (c.em * 1.15) + '"/>').join('');
   svg._lines = lines;
+  drawShoot(); paintScene();
 }
 function blockAt(y) {                    // y relative to #page: the block that holds it (or the nearest above)
   let best = 0;
@@ -796,7 +803,7 @@ document.addEventListener('focusout', () => setTimeout(() => {
 
 /* tapping the empty page below the last line puts the cursor there */
 $('scroller').addEventListener('click', e => {
-  if (hlMode || !P) return;
+  if (hlMode || !P || shooting) return;
   if (e.target === page || e.target.id === 'scroller') {
     const last = P.blocks.length - 1;
     const r = els[last].getBoundingClientRect();
@@ -805,7 +812,7 @@ $('scroller').addEventListener('click', e => {
 });
 
 /* ---------- top bar ---------- */
-function closeSheets() { $('menu').hidden = true; $('scenes').hidden = true; $('filemenu').hidden = true; }
+function closeSheets() { $('shootmenu').hidden = true; $('menu').hidden = true; $('scenes').hidden = true; $('filemenu').hidden = true; }
 $('more').onclick = () => { const h = $('menu').hidden; closeSheets(); $('menu').hidden = !h; $('update-msg').textContent = ''; };
 /* ---------- Scenes: a list of cells; tap to jump, drag the hand to move a whole scene ---------- */
 function sceneChunks() {                // [{start, end}] - a scene runs from its heading to the next heading
@@ -821,7 +828,7 @@ function renderScenes() {
   const pageOf = {};
   paginate().forEach((pg, k) => pg.parts.forEach(pt => pt.items.forEach(it => { if (it.i >= 0 && !(it.i in pageOf)) pageOf[it.i] = k + 1; })));
   const hint = document.createElement('div'); hint.className = 'hint';
-  hint.textContent = 'Tap a scene to go to it. Drag the hand to move it.';
+  hint.textContent = shooting ? 'Tap a scene to go to it.' : 'Tap a scene to go to it. Drag the hand to move it.';
   box.appendChild(hint);
   chunks.forEach((c, k) => {
     const row = document.createElement('div'); row.className = 'srow'; row.dataset.k = k;
@@ -886,10 +893,10 @@ $('undo').addEventListener('pointerdown', e => e.preventDefault());
 $('redo').addEventListener('pointerdown', e => e.preventDefault());
 $('undo').onclick = undo;
 $('redo').onclick = redo;
-$('pdf').onclick = () => { closeSheets(); makePdf(); };
+$('pdf').onclick = $('m-pdf').onclick = () => { closeSheets(); makePdf(); };
 $('filebtn').onclick = () => { const h = $('filemenu').hidden; closeSheets(); $('filemenu').hidden = !h; };
 document.addEventListener('pointerdown', e => {
-  if (!e.target.closest('.sheet') && !e.target.closest('#more') && !e.target.closest('#scenesbtn') && !e.target.closest('#filebtn')) closeSheets();
+  if (!e.target.closest('.sheet') && !e.target.closest('#more') && !e.target.closest('#scenesbtn') && !e.target.closest('#filebtn') && !e.target.closest('#sh-scene') && !e.target.closest('#sh-more')) closeSheets();
 });
 
 /* ---------- pop-up panel ---------- */
@@ -932,6 +939,7 @@ function newScript() {
 /* ---------- start screen: shown when no script is open ---------- */
 function closeScript() {                 // Save and close
   if (!P) return;
+  if (shooting) applyShoot(false);
   saveNow();
   P = null; els = []; page.textContent = ''; cur = 0;
   index.current = null; saveIndex();
@@ -996,6 +1004,12 @@ function applySize() { document.body.classList.remove('size0', 'size1', 'size2')
 /* ---------- files: Fountain (plain text screenplay) and Final Draft (.fdx) ---------- */
 function fileName(ext) { return ((P.title || P.name).replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'script') + ext; }
 async function giveFile(name, text, mime) {
+  if (TRYOUT && window.claude && window.claude.use) {       // the tryout page hands files over through Claude
+    try {
+      const d = await window.claude.use('downloads');
+      if (d) { await d.save({ filename: name, data: new Blob([text], { type: mime }) }); return; }
+    } catch (e) { toast('Not saved. Try again, or use Copy as text.', 3000); return; }
+  }
   const file = new File([text], name, { type: mime });
   const touch = matchMedia('(pointer: coarse)').matches;
   if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1216,7 +1230,9 @@ async function parsePDF(buf) {
       while (ws.length > 1 && /^\*+$/.test(ws[ws.length - 1].s.trim())) ws.pop();
       let t = txt(ws);
       if (!t || isNum(t) && ws[0].x < ax - 8) return;
-      if (/^[\d.\s]+$/.test(t) || /^\(?CONTINUED:?\)?(\s*\(\d+\))?$/i.test(t) || /^\(MORE\)$/i.test(t)) return;
+      // a line of only numbers is a page number, unless it sits inside a speech (e.g. "...since" / "1987.")
+      const inSpeechLine = inSp && prevY !== null && prevY - r.y <= base * 1.5 && Math.abs((ws[0].x - ax) / IN - 1) < 0.35;
+      if ((/^[\d.\s]+$/.test(t) && !inSpeechLine) || /^\(?CONTINUED:?\)?(\s*\(\d+\))?$/i.test(t) || /^\(MORE\)$/i.test(t)) return;
       if (/^Page\s*\d+\.?$/i.test(t) || (/ · /.test(t) && /\bPage\s*\d+$/i.test(t))) return;
       if (/ · .*\d{1,2}\/\d{1,2}\/\d{2,4}/.test(t)) return;          // ScriptWriter page header
       const d = (ws[0].x - ax) / IN, right = ws[ws.length - 1].x + ws[ws.length - 1].w;
@@ -1351,7 +1367,19 @@ function makePdf() {
 }
 
 /* ---------- how to use, licence ---------- */
-const HOW = `Typing
+const HOW = `SHOOT (logging takes on set)
+- Tap SHOOT. The script locks and the writing tools go away.
+- The left side of the script scrolls, the right side draws.
+- After each take, pull your finger down the right side through the words just said. Then tap GOOD or NO GOOD.
+- Going again on the same lines? Tap SAME AGAIN, then GOOD or NO GOOD.
+- Drawn it wrong? Rub out. Tap any line to see when it was logged, change it, or add a note. SPEAK turns what you say into the note. It uses the browser's own speech recognition, which needs signal on most phones and may send the sound to Google, Microsoft or Apple to turn it into words.
+- A speech number turns green when a GOOD take covers the whole speech.
+- TIMECODE, the red button on a line: photographs the timecode and tags it to that take. Type the numbers in later by tapping it again.
+- ... > Timecode: photograph the timecode each time the kit is switched on, and type the numbers in later. Every line then gets its timecode.
+- ... > Save the shoot log makes the file used to find the clips in Resolve.
+- ... > Back to writing unlocks the script. Lines stay with their words if the script changes.
+
+Typing
 - Everything is done with Enter. After a line with words in it, Enter starts a new line of the obvious type:
   Scene heading > Action, Action > Action, Character > Dialogue, Dialogue > the next Character, Transition > Scene heading.
 - After dialogue, the other person in the conversation is filled in for you (highlighted). Enter takes it and goes to their dialogue.
@@ -1438,6 +1466,7 @@ $('m-about').onclick = () => { closeSheets(); panel('<pre>' + esc(APP_NAME + ' '
 
 /* ---------- updates ---------- */
 $('ver').textContent = APP_NAME + ' ' + APP_VER;
+if (TRYOUT) ['pdf', 'm-pdf', 'm-update', 'm-fs'].forEach(id => { $(id).hidden = true; });      // these cannot work on the tryout page
 $('m-update').onclick = async () => {
   const m = $('update-msg');
   m.textContent = 'Checking...';
@@ -1465,7 +1494,7 @@ $('m-update').onclick = async () => {
     location.replace(location.pathname + '?v=' + encodeURIComponent(found[1]) + '&t=' + Date.now());
   } catch (e) { m.textContent = 'Cannot check (offline?)'; }
 };
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!TRYOUT && 'serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 /* ---------- on-screen keyboard: keep the buttons above it (iPhone / iPad) ---------- */
 if (window.visualViewport) {
@@ -1506,13 +1535,77 @@ addEventListener('pagehide', saveNow);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 
 /* ---------- start ---------- */
+const SAMPLE = `INT. CHIP SHOP - NIGHT
+
+A wet Tuesday. DOREEN, 60s, wipes a counter that is already clean. KEITH, 40s, drips in the doorway.
+
+DOREEN
+We're closed.
+
+KEITH
+The sign says open.
+
+DOREEN
+The sign's been saying that since 1987.
+
+Keith turns the sign round. It says open on the back as well.
+
+KEITH
+Any chance of a fishcake?
+
+DOREEN
+(not looking up)
+There's one left. It's been in there since the football.
+
+KEITH
+Which match?
+
+DOREEN
+Which decade, love.
+
+She drops it on the scales. The needle does not move.
+
+KEITH
+Is that bad?
+
+DOREEN
+It's not good. One pound twenty. Salt and vinegar's extra.
+
+CUT TO:
+
+EXT. SEAFRONT - NIGHT
+
+Keith on a bench, rain coming in sideways. He bites the fishcake. Something cracks.
+
+KEITH
+(mouth full)
+Lovely.
+
+A SEAGULL lands next to him and looks at the fishcake. It thinks better of it and leaves.
+
+KEITH
+Please yourself.
+
+DOREEN (O.S.)
+You forgot your fork!
+
+KEITH
+I don't think a fork's going to help, Doreen.
+`;
 function startup() {
+  if (TRYOUT && !ls.get('scriptwriter.sampled')) {          // first time on the tryout page: a made-up script, open in SHOOT
+    ls.set('scriptwriter.sampled', '1');
+    const p = makeProject('The Last Fishcake (sample)', parseFountain(SAMPLE).blocks, { shooting: true });
+    index.current = p.id; saveIndex();
+  }
   index.list = index.list.filter(e => ls.get(PK(e.id)));
   saveIndex();
   if (index.current && index.list.find(e => e.id === index.current)) openProject(index.current, true);
   else showHome();
 }
-applySize();
-kbCheck();
-startup();
-setTimeout(loadWords, 800);
+function go() {                          // called by index.html once shoot.js has loaded too
+  applySize();
+  kbCheck();
+  startup();
+  setTimeout(loadWords, 800);
+}
