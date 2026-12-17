@@ -2,6 +2,7 @@
    Everything here only applies while body has the class "shoot". */
 #shootbtn { background: #1e7d3c; color: #fff; font-weight: 800; letter-spacing: .04em; }
 body.shoot { --th: 116px; background: #2b2b2b; }
+body.shoot.nobar { --th: 0px; } body.nobar #shootbar { display: none; }
 body.shoot #top, body.shoot #types, body.shoot #suggest, body.shoot #hltools, body.shoot #fsbar, body.shoot #hl { display: none !important; }
 body:not(.shoot) #shoottop, body:not(.shoot) #shootbar, body:not(.shoot) #shootmenu  { display: none !important; }
 

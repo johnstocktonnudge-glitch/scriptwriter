@@ -1,7 +1,7 @@
 /* ScriptWriter - SHOOT mode.
    The right half of the script is for drawing, the left half is for scrolling.
    Pull a finger down the right side through the words just said. The line keeps the time and the script lines it covers.
-   Then tap GOOD or NO GOOD. The script itself cannot be changed in here.
+   A long one can be drawn in bits: lift, scroll on the left, carry on drawing. It is one line until GOOD or NO GOOD is tapped. The script itself cannot be changed in here.
 
    What is saved, inside the script (P.shoot):
    takes: [{ n, t, t2, ids, f1, f2, x, r, note, said, again, moved }]
@@ -22,7 +22,10 @@ const NOTE_CHIPS = ['Boom in shot', 'Sound problem', 'Focus soft', 'Camera probl
 const TC_KINDS = { start: 'Start of day', break: 'Dinner / break', back: 'Back from break', end: 'End of day' };
 const FPS = ['23.976', '24', '25', '29.97', '30', '50'];
 const FPS_DEFAULT = '24';
+const JOIN_SECS = 120;                                                                    // how long after one stroke the next can still carry the line on
+const HINT_SECS = 10;                                                                     // the how-to message: once only, the first time SHOOT is opened
 let shooting = false, stroke = null, openTake = null;       // openTake: the line waiting for GOOD or NO GOOD
+let bits = [], hintOn = false;                              // bits: the open line as it was before each extra stroke, for Rub out
 
 const SH = () => {
   const o = P.shoot = P.shoot || { takes: [], tc: [], fps: FPS_DEFAULT };
@@ -49,14 +52,14 @@ function leaveShoot() {
   });
 }
 function applyShoot(on) {                // also called when a script opens
-  shooting = on; openTake = null; stroke = null;
+  shooting = on; openTake = null; stroke = null; bits = [];
   const keep = blockAt($('scroller').scrollTop);
   document.body.classList.toggle('shoot', on);
   if (on && document.activeElement && document.activeElement.blur) document.activeElement.blur();
   page.querySelectorAll('textarea').forEach(t => { t.readOnly = on; t.tabIndex = on ? -1 : 0; });
   charW = 0; sizeAll(); updatePages(); queueHL();
   if (!on) { page.querySelectorAll('.got,.cov').forEach(e => e.classList.remove('got', 'cov')); ['shlines', 'drawzone'].forEach(id => { if ($(id)) $(id).remove(); }); }
-  else { openTake = SH().takes.find(t => !t.r && t === lastTake()) || null; paintBar(); }
+  else { openTake = SH().takes.find(t => !t.r && t === lastTake()) || null; firstHint(); paintBar(); }
   if (els[keep]) showBlock(keep);
 }
 function showBlock(i) {                  // put a script line just under the top bar
@@ -171,7 +174,9 @@ function drawShoot() {
   els.forEach((e, i) => { const y = ok[i] === true; if (y) got++; e.classList.toggle('got', y); });
   $('sh-count').textContent = n ? got + ' of ' + n + ' speeches good' : '';
   // the words being covered light up
-  const cov = new Set(stroke && stroke.moved ? coveredBy(Math.min(stroke.y1, stroke.y2), Math.max(stroke.y1, stroke.y2)) : openTake ? idxOfTake(openTake, m) : []);
+  let lit = openTake ? idxOfTake(openTake, m) : [];
+  if (stroke && stroke.moved) { const now = coveredBy(Math.min(stroke.y1, stroke.y2), Math.max(stroke.y1, stroke.y2)); lit = carriesOn(now) ? joined(lit, now) : now; }
+  const cov = new Set(lit);
   els.forEach((e, i) => e.classList.toggle('cov', cov.has(i)));
 }
 
@@ -180,7 +185,7 @@ const yOf = cy => cy - page.getBoundingClientRect().top;
 let strokeTimer = null;
 function strokeTick() {                  // near the top or bottom, the script moves by itself
   if (!stroke) return;
-  const top = $('shoottop').getBoundingClientRect().bottom + 40, bot = $('shootbar').getBoundingClientRect().top - 50;
+  const top = $('shoottop').getBoundingClientRect().bottom + 40, bot = ($('shootbar').offsetHeight ? $('shootbar').getBoundingClientRect().top : innerHeight) - 50;
   const down = stroke.y2 > stroke.y1;
   const d = stroke.cy > bot && down ? Math.min(14, (stroke.cy - bot) / 5 + 2) : stroke.cy < top && !down ? -Math.min(14, (top - stroke.cy) / 5 + 2) : 0;
   if (d && stroke.moved) { $('scroller').scrollTop += d; stroke.y2 = yOf(stroke.cy); drawShoot(); }
@@ -221,39 +226,83 @@ function tapLine(cx, cy) {               // tap a line, on either side, to open 
 }
 page.addEventListener('click', e => { if (shooting && e.target.id !== 'drawzone') tapLine(e.clientX, e.clientY); });
 page.addEventListener('contextmenu', e => { if (shooting) e.preventDefault(); });
+/* A line longer than the screen is drawn in more than one stroke. Until GOOD or NO GOOD is tapped, a stroke that adds new words
+   carries the line on. One that goes back over mostly the same words is the next take. */
+function carriesOn(now) {
+  const t = openTake; if (!t || t.again || Date.now() - t.t2 > JOIN_SECS * 1000) return false;
+  const had = idxOfTake(t, indexMap()), again = now.filter(i => had.includes(i)).length;
+  if (!had.length || again === now.length || again > Math.max(1, had.length / 2)) return false;
+  const end = i => els[i].offsetTop + els[i].offsetHeight, h0 = had[0], h1 = had[had.length - 1], n0 = now[0], n1 = now[now.length - 1];
+  const skipped = n0 > h1 ? els[n0].offsetTop - end(h1) : n1 < h0 ? els[h0].offsetTop - end(n1) : 0;
+  return skipped <= $('scroller').clientHeight;                      // more than a screen away: something else was shot
+}
+function joined(a, b) {                  // both strokes together. A take is one unbroken run, so anything skipped between them is filled in
+  const all = a.concat(b), out = [];
+  for (let i = Math.min(...all); i <= Math.max(...all); i++) if (P.blocks[i].x.trim()) out.push(i);
+  return out;
+}
+function carryOn(o, idx) {
+  const t = openTake, had = idxOfTake(t, indexMap()), all = joined(had, idx);
+  bits.push({ ids: t.ids, f1: t.f1, f2: t.f2, said: t.said, t2: t.t2 });
+  const a0 = had[0], a1 = idx[0], z0 = had[had.length - 1], z1 = idx[idx.length - 1];
+  t.f1 = a0 === a1 ? Math.min(t.f1, o.f1) : a0 < a1 ? t.f1 : o.f1;
+  t.f2 = z0 === z1 ? Math.max(t.f2, o.f2) : z0 > z1 ? t.f2 : o.f2;
+  t.ids = all.map(i => P.blocks[i].id); t.said = wordsOf(all); t.t2 = Date.now();       // the time stays as the first stroke, nearest the cut
+  saveNow(); drawShoot(); paintBar();
+}
 function addStroke(y1, y2, at, x) {
   const idx = coveredBy(y1, y2); if (!idx.length) { drawShoot(); paintBar(); return; }
   const c = colBox(), a = idx[0], z = idx[idx.length - 1], fr = (i, y) => Math.max(0, Math.min(1, (y - els[i].offsetTop) / els[i].offsetHeight));
-  addTake({ ids: idx.map(i => P.blocks[i].id), f1: idx.length === 1 ? Math.min(fr(a, y1), .5) : fr(a, y1), f2: idx.length === 1 ? Math.max(fr(z, y2), .5) : fr(z, y2),
-    x: Math.max(0, Math.min(1, ((x === undefined ? c.left + c.width * .7 : x) - c.left) / c.width)), said: wordsOf(idx) }, at);
+  const o = { ids: idx.map(i => P.blocks[i].id), f1: idx.length === 1 ? Math.min(fr(a, y1), .5) : fr(a, y1), f2: idx.length === 1 ? Math.max(fr(z, y2), .5) : fr(z, y2),
+    x: Math.max(0, Math.min(1, ((x === undefined ? c.left + c.width * .7 : x) - c.left) / c.width)), said: wordsOf(idx) };
+  if (carriesOn(idx)) carryOn(o, idx); else addTake(o, at);
 }
 function addTake(o, at) {
-  const l = lastTake();
+  const l = lastTake(); bits = [];
   openTake = Object.assign({ n: l ? l.n + 1 : 1, t: at, t2: Date.now(), r: '', note: '' }, o);
   SH().takes.push(openTake); saveNow(); drawShoot(); paintBar();
 }
 
 /* ---------- bottom bar ---------- */
+// Straight after drawing, some browsers drop the next click for about a second. So a finger counts as it lifts; a mouse or keyboard still clicks.
+function press(b, fn) {
+  b.onclick = fn;
+  b.addEventListener('touchend', e => {
+    const t = e.changedTouches[0], r = b.getBoundingClientRect();
+    if (e.cancelable) e.preventDefault();                    // no second, late click
+    if (t.clientX >= r.left && t.clientX <= r.right && t.clientY >= r.top && t.clientY <= r.bottom) fn();
+  });
+}
 function paintBar() {
   const msg = $('sh-msg'), bt = $('sh-btns'), l = lastTake();
   msg.textContent = ''; bt.textContent = ''; msg.className = '';
   const say = t => { const s = document.createElement('span'); s.className = 'in'; s.textContent = t; msg.appendChild(s); };
-  const small = (t, fn) => { const b = document.createElement('button'); b.textContent = t; b.onclick = fn; msg.appendChild(b); };
-  const big = (t, c, fn) => { const b = document.createElement('button'); b.textContent = t; b.className = c; b.onclick = fn; bt.appendChild(b); };
+  const small = (t, fn) => { const b = document.createElement('button'); b.textContent = t; press(b, fn); msg.appendChild(b); };
+  const big = (t, c, fn) => { const b = document.createElement('button'); b.textContent = t; b.className = c; press(b, fn); bt.appendChild(b); };
   if (openTake) {
     const t = openTake;
-    say('Take ' + t.n + ': ' + describe(t)); small('Rub out', () => rubOut(t));
+    say('Take ' + t.n + ': ' + describe(t)); small('Rub out', () => {                                // the last stroke first, if it was drawn in bits
+      if (!bits.length) { rubOut(t); return; }
+      Object.assign(t, bits.pop()); saveNow(); drawShoot(); paintBar();
+    });
     big('GOOD', 'good', () => rate(t, 'good')); big('NO GOOD', 'ng', () => rate(t, 'ng'));
   } else if (l) {
     say('Take ' + l.n + ': ' + RES[l.r] + ', ' + clock(l.t, true)); small('Add a note', () => takeSheet(l));
     big('SAME AGAIN', 'again', () => sameAgain(l));
   } else { msg.className = 'big'; say('After each take, draw down the right side through the words just said.'); }
-  document.body.classList.toggle('firstline', !l);       // SCROLL and DRAW labels, until the first line is drawn
+  document.body.classList.toggle('firstline', !l && hintOn);       // the SCROLL and DRAW labels
+  document.body.classList.toggle('nobar', !l && !hintOn);          // nothing to say or tap yet: the script gets the whole screen
+}
+function firstHint() {
+  if (ui.shootHint) return;
+  ui.shootHint = true; saveUI();
+  if (lastTake()) return;                // lines already drawn: no need to explain
+  hintOn = true; setTimeout(() => { hintOn = false; if (shooting) paintBar(); }, HINT_SECS * 1000);
 }
 function rate(t, r) {
   // SAME AGAIN may be tapped before the camera rolls or after the cut; GOOD / NO GOOD always comes after the cut, so that is the time kept
   if (t.again && openTake === t && !t.r) t.t = t.t2 = Date.now();
-  t.r = r; if (openTake === t) openTake = null;
+  t.r = r; if (openTake === t) { openTake = null; bits = []; }
   saveNow(); drawShoot(); paintBar();
 }
 function sameAgain(l) {
@@ -262,7 +311,7 @@ function sameAgain(l) {
   addTake({ ids: l.ids.slice(), f1: l.f1, f2: l.f2, x: l.x, said: wordsOf(idx), again: true }, Date.now());
 }
 function rubOut(t) {
-  SH().takes = SH().takes.filter(x => x !== t);
+  SH().takes = SH().takes.filter(x => x !== t); bits = [];
   SH().tc.forEach(x => { if (x.take === t.n) delete x.take; });      // its timecode reading is still a good one, so it stays in the list
   const l = lastTake(); if (openTake === t) openTake = l && !l.r ? l : null;      // back to the one before, if that still needs an answer
   saveNow(); drawShoot(); paintBar(); toast('Take ' + t.n + ' rubbed out');

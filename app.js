@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver18';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver19';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const TRYOUT = false;               // true only for a private tryout page inside Claude: no PDF printing or updates there
 const $ = id => document.getElementById(id);
@@ -1371,6 +1371,7 @@ const HOW = `SHOOT (logging takes on set)
 - Tap SHOOT. The script locks and the writing tools go away.
 - The left side of the script scrolls, the right side draws.
 - After each take, pull your finger down the right side through the words just said. Then tap GOOD or NO GOOD.
+- Too long for one screen? Lift your finger, scroll on the left, and carry on drawing on the right. It stays one line until you tap GOOD or NO GOOD.
 - Going again on the same lines? Tap SAME AGAIN, then GOOD or NO GOOD.
 - Drawn it wrong? Rub out. Tap any line to see when it was logged, change it, or add a note. SPEAK turns what you say into the note. It uses the browser's own speech recognition, which needs signal on most phones and may send the sound to Google, Microsoft or Apple to turn it into words.
 - A speech number turns green when a GOOD take covers the whole speech.
