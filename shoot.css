@@ -106,3 +106,12 @@ body.shoot #panel-box:has(.tkhead) { padding-bottom: 0; }
 body.shoot #panel-box:has(.tkhead) #panel-buttons { position: sticky; bottom: 0; margin: 0 -16px; padding: 10px 16px 12px; background: #262626; border-top: 1px solid #444; }
 body.shoot #panel-box:has(.tkhead) #panel-buttons .pill { min-height: 46px; padding: 9px 20px; }
 @media (max-width: 480px) { .tkhead h3 { margin: 0 !important; } .chips { gap: 6px; margin: 8px 0; } .chips button { font-size: 14px; min-height: 40px; padding: 4px 9px; } #tk-note { min-height: 0; } #tk-mic, #tk-tc { min-height: 76px; } #panel-body label { margin-top: 6px; } }
+
+/* handles on the open line: drag to correct where it starts or ends */
+.knob { position: absolute; z-index: 6; width: 48px; height: 48px; margin: -24px 0 0 -24px; touch-action: none; cursor: ns-resize; display: grid; place-items: center; }
+.knob[hidden] { display: none; }
+.knob i { width: 26px; height: 26px; border-radius: 50%; background: #ffd400; border: 2px solid #111; box-shadow: 0 1px 4px rgba(0,0,0,.4); display: grid; place-items: center; font: 900 15px/1 system-ui, sans-serif; color: #111; }
+.knob i::before { content: "\2195"; }
+#knob-top { width: 40px; height: 40px; margin: -20px 0 0 -20px; } #knob-top i { background: none; box-shadow: none; width: 25px; height: 25px; border: 4px solid #ffd400; } #knob-top i::before { content: ""; }
+.tkwhat { display: flex; align-items: center; gap: 10px; } .tkwhat span { flex: 1; min-width: 0; }
+#tk-fix { flex: none; font: 600 14px system-ui, sans-serif; color: #eee; background: #444; border: 0; border-radius: 8px; min-height: 40px; padding: 4px 12px; cursor: pointer; }
