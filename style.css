@@ -257,3 +257,5 @@ body.fs #page { padding-top: 2.6em; }
 /* small phones: PDF moves into the ... menu, so SHOOT, Undo and Redo all fit */
 @media (min-width: 481px) { #m-pdf { display: none; } }
 @media (max-width: 480px) { #top #pdf { display: none; } #top .pill { padding-left: 8px; padding-right: 8px; } #top #filebtn { flex: 1 1 0; max-width: none; min-width: 44px; } }
+
+#h-link { grid-column: 1 / -1; }

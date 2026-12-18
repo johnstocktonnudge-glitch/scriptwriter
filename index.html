@@ -32,6 +32,7 @@
 </header>
 
 <div id="menu" class="sheet" hidden>
+  <button id="m-link" class="pill lkbtn">LINK: swap with another phone</button>
   <button id="m-pdf" class="pill">Make the PDF</button>
   <button id="m-fs" class="pill">Full screen</button>
   <button id="m-title" class="pill">Title page</button>
@@ -75,6 +76,7 @@
     <div class="home-btns">
       <button id="h-new" class="pill big accent">New script</button>
       <button id="h-openfile" class="pill big">Open a file<small>PDF, Final Draft or Fountain</small></button>
+      <button id="h-link" class="pill big lkbtn">LINK<small>Scan a script from another phone</small></button>
     </div>
     <h2>Scripts on this device</h2>
     <div id="home-list"></div>
@@ -110,6 +112,7 @@
   <button id="sh-more" class="pill" aria-label="More">&#8943;</button>
 </header>
 <div id="shootmenu" class="sheet" hidden>
+  <button id="sh-link" class="pill lkbtn">LINK: swap with another phone</button>
   <button id="sh-takes" class="pill">List of takes</button>
   <button id="sh-tc" class="pill">Timecode</button>
   <button id="sh-log" class="pill">Save the shoot log</button>
@@ -140,6 +143,7 @@
 
 <script src="app.js"></script>
 <script src="shoot.js"></script>
+<script src="sync.js"></script>
 <script>go();</script>
 </body>
 </html>

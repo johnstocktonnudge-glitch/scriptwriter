@@ -1,0 +1,208 @@
+/* ScriptWriter - LINK: pass the script and the takes from one phone to another with QR codes. No signal, Bluetooth or account needed.
+   Morning: the director taps LINK > SHOW, the script supervisor taps LINK > SCAN and points her camera at it. The script arrives.
+   Dinner: she shows, he scans. Her takes come into his copy.
+   What is shown: the whole script (with its hidden line ids, so takes land on the same words) and every take and timecode reading.
+   What the scanning phone does with it:
+   - script: added if it is new to this phone; replaced only if the one shown was changed more recently than this phone's copy
+   - takes: new ones added, changed ones updated (the most recently changed copy wins), rubbed-out ones removed
+   Timecode photos are too big for QR codes and stay on the phone that took them; their typed numbers do travel. */
+'use strict';
+const LINK_TAG = 'SWL1', CHUNK = 420, FRAME_MS = 300;
+let linkCam = null, linkLoop = null, linkShow = null, linkLock = null;
+
+/* ---------- small helpers ---------- */
+function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+const toB64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function squash(text, back) {      // deflate where the browser can; plain otherwise
+  const kind = back ? 'DecompressionStream' : 'CompressionStream';
+  if (!window[kind]) return null;
+  const st = new Blob([text]).stream().pipeThrough(new window[kind]('deflate-raw'));
+  return new Uint8Array(await new Response(st).arrayBuffer());
+}
+function loadLib(src, name) {            // the QR code files only load when LINK is used
+  if (window[name]) return Promise.resolve(window[name]);
+  return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = () => ok(window[name]); s.onerror = no; document.head.appendChild(s); });
+}
+
+/* ---------- the script's own change time, so an older copy never replaces a newer one ---------- */
+const scriptOf = p => p.blocks.filter(b => b.x.trim() || b.t === 'scene').map(b => [b.t, b.x, b.id]);
+function scriptStamp(p) {                // changes only when the words of the script change
+  const h = hashStr(JSON.stringify(scriptOf(p)));
+  if (p.scriptHash !== h) { p.scriptHash = h; p.scriptAt = Date.now(); }
+  return p.scriptAt;
+}
+
+/* ---------- what is shown ---------- */
+async function linkFrames() {
+  commit && commit();
+  const s = SH(), at = scriptStamp(P); saveNow();
+  const pack = { v: 1, p: { id: P.id, name: P.name, title: P.title || '', author: P.author || '', at, b: scriptOf(P) },
+    s: { takes: s.takes, tc: s.tc.map(x => Object.assign({}, x, { pic: false, from: x.pic ? 1 : 0 })), gone: s.gone || [], fps: s.fps, fpsSet: !!s.fpsSet, quick: s.quick } };
+  const text = JSON.stringify(pack), z = await squash(text);
+  const body = z ? 'z' + toB64(z) : 'u' + toB64(new TextEncoder().encode(text));
+  const id = Math.random().toString(36).slice(2, 6), n = Math.ceil(body.length / CHUNK), out = [];
+  for (let i = 0; i < n; i++) out.push(LINK_TAG + '|' + id + '|' + (i + 1) + '|' + n + '|' + body.slice(i * CHUNK, (i + 1) * CHUNK));
+  return out;
+}
+function drawQR(cv, text) {
+  const q = qrcode(0, 'L'); q.addData(text, 'Byte'); q.make();
+  const m = q.getModuleCount(), quiet = 4, size = cv.width, cell = size / (m + quiet * 2), g = cv.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, size, size); g.fillStyle = '#000';
+  for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) if (q.isDark(r, c)) g.fillRect(Math.floor((c + quiet) * cell), Math.floor((r + quiet) * cell), Math.ceil(cell), Math.ceil(cell));
+}
+async function linkShowPanel() {
+  linkStop();
+  if (!P || !P.blocks.some(b => b.x.trim())) { toast('Open the script you want to share first.', 3000); return; }
+  panel('<h3>LINK: show</h3><p>On the other phone: LINK, then SCAN, and point it at this.</p><canvas id="lk-qr" width="720" height="720"></canvas><div id="lk-say" class="lk-say">Getting ready...</div>',
+    [{ label: 'Done', cls: 'light', fn: () => { linkStop(); } }]);
+  let frames;
+  try { await loadLib('qrcode.js', 'qrcode'); frames = await linkFrames(); }
+  catch (e) { $('lk-say').textContent = 'The QR codes could not be made. Check for updates with signal, then try again.'; return; }
+  const s = SH();
+  $('lk-say').textContent = '"' + P.name + '": the script and ' + s.takes.length + (s.takes.length === 1 ? ' take' : ' takes') + (frames.length > 1 ? ', in ' + frames.length + ' codes that change by themselves' : '');
+  try { linkLock = await navigator.wakeLock.request('screen'); } catch (e) {}          // keep the screen on while it is shown
+  let k = 0; const cv = $('lk-qr'), step = () => { if (!cv.isConnected) { linkStop(); return; } drawQR(cv, frames[k]); cv.dataset.n = k + 1; k = (k + 1) % frames.length; };
+  step(); if (frames.length > 1) linkShow = setInterval(step, FRAME_MS);
+}
+
+/* ---------- scanning ---------- */
+function linkStop() {
+  clearInterval(linkShow); linkShow = null; cancelAnimationFrame(linkLoop); linkLoop = null;
+  if (linkCam) { linkCam.getTracks().forEach(t => t.stop()); linkCam = null; }
+  if (linkLock) { linkLock.release().catch(() => {}); linkLock = null; }
+}
+async function linkScanPanel() {
+  linkStop();
+  panel('<h3>LINK: scan</h3><p>Point the camera at the code on the other phone. Hold steady until every code is read.</p><video id="lk-cam" playsinline muted></video><div id="lk-say" class="lk-say">Starting the camera...</div><div class="lk-bar"><i id="lk-got"></i></div>',
+    [{ label: 'Cancel', cls: '', fn: () => { linkStop(); } }]);
+  let read = null;
+  try {
+    if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('qr_code')) { const d = new BarcodeDetector({ formats: ['qr_code'] }); read = async v => (await d.detect(v)).map(x => x.rawValue); }
+  } catch (e) {}
+  if (!read) {
+    try { await loadLib('jsQR.js', 'jsQR'); } catch (e) { $('lk-say').textContent = 'The scanner could not load. Check for updates with signal, then try again.'; return; }
+    const cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true });
+    read = async v => {
+      const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight)); cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
+      g.drawImage(v, 0, 0, cv.width, cv.height); const r = jsQR(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
+      return r ? [r.data] : [];
+    };
+  }
+  const v = $('lk-cam');
+  try { linkCam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false }); }
+  catch (e) { $('lk-say').textContent = 'The camera is blocked. Allow the camera for ScriptWriter in the phone\'s settings, then try again.'; return; }
+  if (!v.isConnected) { linkStop(); return; }
+  v.srcObject = linkCam; try { await v.play(); } catch (e) {}
+  linkRead(read, v);
+}
+function linkRead(read, v) {             // collect the codes, in any order, until all of one set are in
+  const got = {}; let set = null, busy = false, last = 0;
+  const say = $('lk-say');
+  say.textContent = 'Looking for a code...';
+  const tick = async now => {
+    if (!v.isConnected) { linkStop(); return; }
+    linkLoop = requestAnimationFrame(tick);
+    if (busy || now - last < 90 || v.readyState < 2) return;
+    busy = true; last = now;
+    try {
+      for (const raw of await read(v)) {
+        const p = String(raw).split('|'); if (p[0] !== LINK_TAG || p.length < 5) continue;
+        const [, id, i, n] = p, body = p.slice(4).join('|');
+        if (!set || set.id !== id) { set = { id, n: +n }; Object.keys(got).forEach(k => delete got[k]); }
+        got[i] = body;
+      }
+    } catch (e) {}
+    busy = false;
+    if (!set) return;
+    const k = Object.keys(got).length;
+    say.textContent = 'Read ' + k + ' of ' + set.n; $('lk-got').style.width = (100 * k / set.n) + '%';
+    if (k === set.n) {
+      linkStop(); try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
+      let body = ''; for (let j = 1; j <= set.n; j++) body += got[j];
+      linkTake(body);
+    }
+  };
+  linkLoop = requestAnimationFrame(tick);
+}
+async function linkUnpack(body) {
+  const raw = fromB64(body.slice(1));
+  if (body[0] === 'u') return JSON.parse(new TextDecoder().decode(raw));
+  const out = await squash(new Blob([raw]), true);
+  if (!out) throw new Error('old');
+  return JSON.parse(new TextDecoder().decode(out));
+}
+async function linkTake(body) {          // a full set has been read: bring it in
+  let pack;
+  try { pack = await linkUnpack(body); }
+  catch (e) { panel('<h3>LINK</h3><p>' + (e.message === 'old' ? 'This phone is too old to unpack the codes. Update its software, then try again.' : 'The codes did not read cleanly. Try again, holding the phones a little further apart.') + '</p>'); return; }
+  const r = linkMerge(pack);
+  panel('<h3>LINK: done</h3><p><b>' + esc(pack.p.name) + '</b></p><p>' + r.join('<br>') + '</p>', [{ label: 'OK', cls: 'accent' }]);
+}
+
+/* ---------- bringing it in ---------- */
+function linkMerge(pack) {
+  if (P) { commit && commit(); saveNow(); }
+  const said = [], inP = pack.p, inS = pack.s;
+  let p = ls.json(PK(inP.id), null);
+  const blocks = inP.b.map(([t, x, id]) => ({ t, x, id }));
+  if (!p) {                              // new to this phone: the script arrives as it is
+    p = { id: inP.id, name: inP.name, title: inP.title, author: inP.author, draft: '', contact: '', blocks, updated: Date.now(), scriptAt: inP.at, scriptHash: hashStr(JSON.stringify(inP.b)), shooting: true };
+    index.list.unshift({ id: p.id, name: p.name, updated: p.updated }); said.push('Script loaded.');
+  } else {
+    const mine = scriptStamp(p);         // if this copy was edited since it was last stamped, that counts as now
+    if (inP.at > mine && JSON.stringify(scriptOf(p)) !== JSON.stringify(inP.b)) {
+      p.blocks = blocks; p.scriptAt = inP.at; p.scriptHash = hashStr(JSON.stringify(inP.b)); p.name = inP.name; said.push('Script updated to the newer copy.');
+    } else said.push('Script already up to date on this phone.');
+  }
+  const s = p.shoot = p.shoot || { takes: [], tc: [], fps: inS.fps, fpsSet: inS.fpsSet };
+  s.tc = s.tc || []; s.gone = s.gone || [];
+  if (!Array.isArray(s.quick) && Array.isArray(inS.quick)) s.quick = inS.quick.slice();
+  if (!s.fpsSet && inS.fpsSet) { s.fps = inS.fps; s.fpsSet = true; }
+  // takes are matched by their own id; timecode tags point at take numbers, so carry them across as ids
+  const byN = (list, n) => list.find(t => t.n === n);
+  s.takes.forEach(t => { if (!t.id) t.id = uid(); });
+  s.tc.forEach(x => { if (x.take && !x.tid) { const t = byN(s.takes, x.take); if (t) x.tid = t.id; } });
+  const theirTc = inS.tc.map(x => { const y = Object.assign({}, x); if (y.take && !y.tid) { const t = byN(inS.takes, y.take); if (t) y.tid = t.id; } return y; });
+  let added = 0, changed = 0, removed = 0;
+  const gone = new Set(s.gone.concat(inS.gone || []));
+  inS.takes.forEach(o => {
+    if (!o.id || gone.has(o.id)) return;
+    const m = s.takes.find(t => t.id === o.id);
+    if (!m) { const c = Object.assign({}, o); c.no = o.no || o.n; s.takes.push(c); added++; }
+    else if ((o.ed || 0) > (m.ed || 0)) { const keepN = m.n; Object.assign(m, o, { n: keepN, no: o.no || o.n }); changed++; }
+  });
+  const before = s.takes.length; s.takes = s.takes.filter(t => !gone.has(t.id)); removed = before - s.takes.length;
+  s.gone = [...gone].slice(-1000);
+  theirTc.forEach(x => {
+    if (gone.has(x.id)) return;
+    const m = s.tc.find(y => y.id === x.id);
+    if (!m) { const c = Object.assign({}, x); delete c.from; s.tc.push(c); }
+    else if (!tcOk(m.tc) && tcOk(x.tc)) m.tc = x.tc;
+  });
+  s.tc = s.tc.filter(x => !gone.has(x.id));
+  // one running order by time; numbers people see stay as they were
+  s.takes.forEach(t => { t.no = t.no || t.n; });
+  s.takes.sort((a, b) => a.t - b.t).forEach((t, i) => { t.n = i + 1; });
+  s.tc.forEach(x => { if (x.tid) { const t = s.takes.find(q => q.id === x.tid); if (t) x.take = t.n; else delete x.take; } });
+  if (added) said.push(added + (added === 1 ? ' new take' : ' new takes') + ' added.');
+  if (changed) said.push(changed + (changed === 1 ? ' take' : ' takes') + ' brought up to date.');
+  if (removed) said.push(removed + (removed === 1 ? ' take' : ' takes') + ' rubbed out on the other phone, so removed here too.');
+  if (!added && !changed && !removed) said.push('No new takes.');
+  if (inS.tc.some(x => x.from)) said.push('Timecode photos stay on the other phone. Their typed numbers came across.');
+  ls.set(PK(p.id), JSON.stringify(p));
+  const e = index.list.find(x => x.id === p.id); if (e) { e.name = p.name; e.updated = Date.now(); }
+  saveIndex();
+  P = null; openProject(p.id);
+  if (!shooting) { P.shooting = true; saveNow(); applyShoot(true); }
+  return said;
+}
+
+/* ---------- the LINK button ---------- */
+function linkPanel() {
+  closeSheets(); linkStop();
+  panel('<h3>LINK</h3><p>One phone shows, the other scans. Start of day: the director shows the script. Dinner or wrap: swap round to bring the takes back.</p>' +
+    '<div class="two lk"><button id="lk-show"' + (P ? '' : ' disabled') + '>SHOW</button><button id="lk-scan">SCAN</button></div>', [{ label: 'Close', cls: 'light' }]);
+  $('lk-show').onclick = linkShowPanel; $('lk-scan').onclick = linkScanPanel;
+}
+['sh-link', 'm-link', 'h-link'].forEach(id => { if ($(id)) $(id).onclick = linkPanel; });

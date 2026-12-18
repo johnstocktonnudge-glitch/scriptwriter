@@ -39,8 +39,10 @@ let bits = [], hintOn = false;                              // bits: the open li
 const SH = () => {
   const o = P.shoot = P.shoot || { takes: [], tc: [], fps: FPS_DEFAULT };
   if (!o.fpsSet) o.fps = FPS_DEFAULT;
+  o.takes.forEach(t => { if (!t.id) t.id = uid(); });     // every take has its own id, so LINK can tell them apart
   return o;
 };
+const touch = t => { t.ed = Date.now(); };                 // when a take was last changed: LINK keeps the newest copy
 const clock = (ms, secs) => new Date(ms).toLocaleTimeString('en-GB', secs ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
 const dayOf = ms => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const pad = n => String(n).padStart(2, '0');
@@ -324,7 +326,7 @@ function carryOn(o, idx) {
   const a0 = had[0], a1 = idx[0], z0 = had[had.length - 1], z1 = idx[idx.length - 1];
   t.f1 = a0 === a1 ? Math.min(t.f1, o.f1) : a0 < a1 ? t.f1 : o.f1;
   t.f2 = z0 === z1 ? Math.max(t.f2, o.f2) : z0 > z1 ? t.f2 : o.f2;
-  t.ids = all.map(i => P.blocks[i].id); t.said = wordsOf(all); t.t2 = Date.now();       // the time stays as the first stroke, nearest the cut
+  t.ids = all.map(i => P.blocks[i].id); t.said = wordsOf(all); t.t2 = Date.now(); touch(t);       // the time stays as the first stroke, nearest the cut
   saveNow(); drawShoot(); paintBar();
 }
 function shapeOf(idx, y1, y2) {          // what a take keeps about the run from y1 to y2
@@ -335,7 +337,7 @@ function reshape(r) {                    // a handle was let go: the line now ru
   const t = openTake, idx = keptBy(r, idxOfTake(t, indexMap()));
   if (idx.length) {
     bits.push({ ids: t.ids, f1: t.f1, f2: t.f2, said: t.said, t2: t.t2 });
-    Object.assign(t, shapeOf(idx, r[0], r[1])); if (!fixing) t.t2 = Date.now();
+    Object.assign(t, shapeOf(idx, r[0], r[1])); if (!fixing) t.t2 = Date.now(); touch(t);
     bits = bits.filter(b => b.ids.length < t.ids.length && b.ids.every(id => t.ids.includes(id)));      // Rub out only ever makes a line shorter
   }
   saveNow(); drawShoot(); paintBar(); showEnd();
@@ -362,7 +364,7 @@ function addStroke(y1, y2, at, x) {
 }
 function addTake(o, at) {
   const l = lastTake(); bits = []; fixing = null;
-  openTake = Object.assign({ n: l ? l.n + 1 : 1, no: l ? num(l) + 1 : 1, t: at, t2: Date.now(), r: '', note: '' }, o);
+  openTake = Object.assign({ id: uid(), n: l ? l.n + 1 : 1, no: l ? num(l) + 1 : 1, t: at, t2: Date.now(), ed: Date.now(), r: '', note: '' }, o);
   SH().takes.push(openTake); saveNow(); drawShoot(); paintBar();
 }
 
@@ -383,7 +385,7 @@ function paintBar() {
   const small = (t, fn) => { const b = document.createElement('button'); b.textContent = t; press(b, fn); msg.appendChild(b); };
   const big = (t, c, fn) => { const b = document.createElement('button'); b.textContent = t; b.className = c; press(b, fn); bt.appendChild(b); };
   if (fixing) {
-    const t = fixing, set = v => { t.no = Math.max(1, v); saveNow(); drawShoot(); paintBar(); };
+    const t = fixing, set = v => { t.no = Math.max(1, v); touch(t); saveNow(); drawShoot(); paintBar(); };
     say('Edit this take'); if (num(t) > 2) small('Make it 1', () => set(1));
     small('Rub out', () => ask('Rub out take ' + num(t) + '?', 'Rub out', () => { rubOut(t); fixDone(); }));
     big('\u2212', 'step', () => set(num(t) - 1));
@@ -413,7 +415,7 @@ function firstHint() {
 function rate(t, r) {
   // SAME AGAIN may be tapped before the camera rolls or after the cut; GOOD / NO GOOD always comes after the cut, so that is the time kept
   if (t.again && openTake === t && !t.r) t.t = t.t2 = Date.now();
-  t.r = r; if (openTake === t) { openTake = fixing = null; bits = []; }
+  t.r = r; touch(t); if (openTake === t) { openTake = fixing = null; bits = []; }
   saveNow(); drawShoot(); paintBar();
 }
 function sameAgain(l) {
@@ -423,6 +425,7 @@ function sameAgain(l) {
 }
 function rubOut(t) {
   SH().takes = SH().takes.filter(x => x !== t); bits = []; fixing = null;
+  if (t.id) { const s = SH(); s.gone = (s.gone || []).concat([t.id]).slice(-1000); }   // so LINK removes it on the other phone too
   SH().tc.forEach(x => { if (x.take === t.n) delete x.take; });      // its timecode reading is still a good one, so it stays in the list
   const l = lastTake(); if (openTake === t) openTake = l && !l.r ? l : null;      // back to the one before, if that still needs an answer
   saveNow(); drawShoot(); paintBar(); toast('Take ' + num(t) + ' rubbed out');
@@ -457,14 +460,14 @@ function takeSheet(t) {
        const v = $('tk-time').value.split(':').map(Number);
        if (v.length >= 2 && v.every(x => !isNaN(x))) {
          const nd = new Date(t.t); nd.setHours(v[0], v[1], v[2] || 0, 0);
-         if (Math.floor(nd / 1000) !== Math.floor(t.t / 1000)) { t.t = +nd; t.moved = true; saveNow(); }
+         if (Math.floor(nd / 1000) !== Math.floor(t.t / 1000)) { t.t = +nd; t.moved = true; touch(t); saveNow(); }
        }
        drawShoot(); paintBar();
      } }]);
   const rs = [...document.querySelectorAll('#panel-body .two button')], chips = [...document.querySelectorAll('#panel-body .chips button[data-c]')], box = $('tk-note');
   const keep = () => {                   // the note saves as it changes, so nothing is lost if the panel goes away
     const other = box.value.replace(/\s+/g, ' ').trim();
-    t.note = chips.filter(b => b.classList.contains('on')).map(b => b.dataset.c).concat(other ? [other] : []).join('; '); saveNow();
+    const was = t.note; t.note = chips.filter(b => b.classList.contains('on')).map(b => b.dataset.c).concat(other ? [other] : []).join('; '); if (t.note !== was) touch(t); saveNow();
   };
   const pr = () => rs.forEach(b => b.classList.toggle('on', b.dataset.r === t.r));
   rs.forEach(b => b.onclick = () => { rate(t, b.dataset.r); pr(); }); pr();
@@ -473,7 +476,7 @@ function takeSheet(t) {
   // who the take is on: tap each name that is in shot (as many as you like); tap again to take one off
   const ws = [...document.querySelectorAll('#panel-body .who button')];
   const pw = () => ws.forEach(b => b.classList.toggle('on', (t.who || []).includes(b.dataset.w)));
-  ws.forEach(b => b.onclick = () => { const w = b.dataset.w, o = t.who || []; t.who = o.includes(w) ? o.filter(x => x !== w) : o.concat([w]); saveNow(); pw(); drawShoot(); }); pw();
+  ws.forEach(b => b.onclick = () => { const w = b.dataset.w, o = t.who || []; t.who = o.includes(w) ? o.filter(x => x !== w) : o.concat([w]); touch(t); saveNow(); pw(); drawShoot(); }); pw();
   // your own buttons: + Add a button makes one; press and hold one to remove it
   $('tk-add').onclick = () => { keep(); micOff(); addChip(t); };
   chips.filter(b => b.classList.contains('mine')).forEach(b => {
@@ -657,7 +660,7 @@ $('tcpic').onchange = async e => {
 };
 async function tcEdit(x, back) {           // back: where to go afterwards
   const d = new Date(x.at);
-  const drop = () => { SH().tc = SH().tc.filter(q => q !== x); pixDb('readwrite', st => st.delete(x.id)).catch(() => {}); saveNow(); };
+  const drop = () => { const s = SH(); s.gone = (s.gone || []).concat([x.id]).slice(-1000); s.tc = s.tc.filter(q => q !== x); pixDb('readwrite', st => st.delete(x.id)).catch(() => {}); saveNow(); };
   panel('<h3>' + esc(x.take ? tcName(x) + ': timecode' : tcName(x)) + '</h3><div id="tc-pic"></div><label for="tc-in">Timecode (8 numbers)</label><input id="tc-in" class="tcin" inputmode="numeric" autocomplete="off" placeholder="00:00:00:00" value="' + esc(tcShow(x.tc)) + '">' +
     '<label for="tc-at">Time it was taken</label><input id="tc-at" type="time" step="1" value="' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':') + '">',
     [{ label: 'Delete', cls: 'danger', fn: () => { ask('Delete this timecode reading?', 'Delete', () => { drop(); setTimeout(back, 0); }); return false; } },
