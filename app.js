@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver37';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver38';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const TRYOUT = false;               // true only for a private tryout page inside Claude: no PDF printing or updates there
 const $ = id => document.getElementById(id);

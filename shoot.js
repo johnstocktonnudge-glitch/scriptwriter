@@ -668,7 +668,11 @@ function ocrFor(x) {                     // read a photo's numbers; they wait as
   x.reading = true;
   return (async () => {
     let p = PIX[x.id]; if (!p) { try { p = await pixDb('readonly', st => st.get(x.id)); } catch (e) {} }
-    const got = p ? await readTc(p) : { d: '' }, d = got.d;
+    // where the timecode should be: the clock time of the photo, moved by how far typed readings sit from the clock (the Rode runs on time of day)
+    const sod = ms => { const q = new Date(ms); return q.getHours() * 3600 + q.getMinutes() * 60 + q.getSeconds(); };
+    const offs = SH().tc.filter(y => y.tc && y.at && y !== x).map(y => ((tcSecs(y.tc) - sod(y.at) + 129600) % 86400) - 43200).sort((a, b) => a - b);
+    const hint = x.at ? (sod(x.at) + (offs.length ? offs[offs.length >> 1] : 0) + 86400) % 86400 : null;
+    const got = p ? await readTc(p, hint) : { d: '' }, d = got.d;
     delete x.reading;
     if (d && !x.tc) { x.guess = d; x.unsure = !got.sure; saveNow(); }
     const i = $('tc-in');                // the panel for this photo is open: fill it in

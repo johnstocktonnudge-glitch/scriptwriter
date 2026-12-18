@@ -50,42 +50,77 @@ function lineCrops(r, c) {               // the lines that look like numbers, cu
       return { c: o, key: Math.round(b.y0 / 20) + '/' + (o.width > 0) + '/' + c.dataset.v };
     });
 }
-function glowCrop(img) {                // a timecode display glows white on black: find that strip of light and cut it out, big and dark-on-white
+function glowCrops(img) {               // a timecode display is light on black: find up to 3 strips like that, each cut out straight, big and dark-on-white
   const k = Math.min(1, 600 / Math.max(img.naturalWidth, img.naturalHeight)), W = Math.round(img.naturalWidth * k), H = Math.round(img.naturalHeight * k);
   const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, W, H);
-  const px = g.getImageData(0, 0, W, H).data, m = new Uint8Array(W * H), rows = new Array(H).fill(0);
-  for (let i = 0; i < W * H; i++) { const r = px[4 * i], gg = px[4 * i + 1], b = px[4 * i + 2], mn = Math.min(r, gg, b), mx = Math.max(r, gg, b); if (mn > 150 && mx - mn < 80) { m[i] = 1; rows[(i / W) | 0]++; } }
-  let best = 0; for (let y = 1; y < H; y++) if (rows[y] > rows[best]) best = y;
-  if (rows[best] < 3) return null;
-  // the strip: rows either side of the brightest row that still have some light in them (small gaps allowed)
-  const lit = y => rows[y] >= Math.max(2, rows[best] * 0.08); let y0 = best, y1 = best, gap = 0;
-  for (let y = best - 1; y >= 0; y--) { if (lit(y)) { y0 = y; gap = 0; } else if (++gap > 3) break; }
-  gap = 0; for (let y = best + 1; y < H; y++) { if (lit(y)) { y1 = y; gap = 0; } else if (++gap > 3) break; }
-  let x0 = W, x1 = 0; for (let y = y0; y <= y1; y++) for (let x = 0; x < W; x++) if (m[y * W + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
-  const h = y1 - y0 + 1; if (x1 - x0 < h * 2 || x1 - x0 > W * 0.9 || h > H * 0.4) return null;      // not a line of numbers
-  // how much the line slopes: the middle of the light in each column, fitted with a straight line
-  let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
-  for (let x = x0; x <= x1; x++) { let c = 0, s = 0; for (let y = y0; y <= y1; y++) if (m[y * W + x]) { c++; s += y; } if (c) { const cy = s / c; n++; sx += x; sy += cy; sxx += x * x; sxy += x * cy; } }
-  let a = n > 4 ? Math.atan((n * sxy - sx * sy) / (n * sxx - sx * sx || 1)) : 0; if (Math.abs(a) > 0.4) a = 0;
-  const cx = (x0 + x1) / 2 / k, cy = (y0 + y1) / 2 / k, bw = (x1 - x0 + h * 1.2) / k, bh = (h * Math.cos(a) + (x1 - x0) * Math.abs(Math.sin(a)) * 0.15 + h * 1.0) / k, s = Math.min(6 * k, 1400 / bw);
-  return (f, turn) => { const o = document.createElement('canvas'); o.width = Math.round(bw * s); o.height = Math.round(bh * s); const og = o.getContext('2d');
-    og.fillStyle = '#000'; og.fillRect(0, 0, o.width, o.height); og.imageSmoothingQuality = 'high';
-    og.translate(o.width / 2, o.height / 2); og.scale(s, s); if (turn !== false) og.rotate(-a); og.translate(-cx, -cy);
-    og.drawImage(img, 0, 0); const r = document.createElement('canvas'); r.width = o.width; r.height = o.height; const rg = r.getContext('2d'); rg.filter = f; rg.drawImage(o, 0, 0); return r; };
+  const px = g.getImageData(0, 0, W, H).data, L = new Uint8Array(W * H), lo = new Uint8Array(W * H), tmp = new Uint8Array(W * H), m = new Uint8Array(W * H), R = 4;
+  for (let i = 0; i < W * H; i++) L[i] = (px[4 * i] * 3 + px[4 * i + 1] * 4 + px[4 * i + 2] * 3) / 10;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = 255; for (let j = Math.max(0, x - R); j <= Math.min(W - 1, x + R); j++) v = Math.min(v, L[y * W + j]); tmp[y * W + x] = v; }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = 255; for (let j = Math.max(0, y - R); j <= Math.min(H - 1, y + R); j++) v = Math.min(v, tmp[j * W + x]); lo[y * W + x] = v; }
+  const rows = new Array(H).fill(0);
+  for (let i = 0; i < W * H; i++) { const mn = Math.min(px[4 * i], px[4 * i + 1], px[4 * i + 2]); if (L[i] > 130 && L[i] - lo[i] > 75 && lo[i] < 110 && mn > 90) { m[i] = 1; rows[(i / W) | 0]++; } }
+  const out = [], used = new Uint8Array(H);
+  for (let tries = 0; tries < 3; tries++) {
+    let best = -1; for (let y = 0; y < H; y++) if (!used[y] && (best < 0 || rows[y] > rows[best])) best = y;
+    if (best < 0 || rows[best] < 3) break;
+    const lit = y => !used[y] && rows[y] >= Math.max(2, rows[best] * 0.12); let y0 = best, y1 = best, gap = 0;
+    for (let y = best - 1; y >= 0; y--) { if (lit(y)) { y0 = y; gap = 0; } else if (++gap > 2) break; }
+    gap = 0; for (let y = best + 1; y < H; y++) { if (lit(y)) { y1 = y; gap = 0; } else if (++gap > 2) break; }
+    for (let y = y0; y <= y1; y++) used[y] = 1;
+    const h = y1 - y0 + 1, cols = new Array(W).fill(0);
+    for (let y = y0; y <= y1; y++) for (let x = 0; x < W; x++) cols[x] += m[y * W + x];
+    // the widest run of lit columns (gaps up to about one digit wide): the line of numbers, not stray glints
+    let bx0 = -1, bx1 = -1, sx0 = -1, last = -1, bestN = 0, run = 0;
+    for (let x = 0; x < W; x++) if (cols[x]) { if (last < 0 || x - last > h * 1.2) { sx0 = x; run = 0; } run += cols[x]; last = x; if (run > bestN) { bestN = run; bx0 = sx0; bx1 = x; } }
+    if (bx0 < 0 || bx1 - bx0 < h * 2.5 || h < 4 || h > H * 0.3) continue;              // not a line of numbers
+    let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let x = bx0; x <= bx1; x++) { let cnt = 0, s = 0; for (let y = y0; y <= y1; y++) if (m[y * W + x]) { cnt++; s += y; } if (cnt) { const cy = s / cnt; n++; sx += x; sy += cy; sxx += x * x; sxy += x * cy; } }
+    let a = n > 4 ? Math.atan((n * sxy - sx * sy) / (n * sxx - sx * sx || 1)) : 0; if (Math.abs(a) > 0.4) a = 0;
+    const cx = (bx0 + bx1) / 2 / k, cy = (y0 + y1) / 2 / k, bw = (bx1 - bx0 + h * 1.2) / k, bh = (h * 2 + (bx1 - bx0) * Math.abs(Math.sin(a)) * 0.15) / k, s = Math.min(8 * k, 1400 / bw);
+    out.push((f, turn) => { const o = document.createElement('canvas'); o.width = Math.round(bw * s); o.height = Math.round(bh * s); const og = o.getContext('2d');
+      og.fillStyle = '#000'; og.fillRect(0, 0, o.width, o.height); og.imageSmoothingQuality = 'high';
+      og.translate(o.width / 2, o.height / 2); og.scale(s, s); if (turn !== false) og.rotate(-a); og.translate(-cx, -cy);
+      og.drawImage(img, 0, 0); const r = document.createElement('canvas'); r.width = o.width; r.height = o.height; const rg = r.getContext('2d'); rg.filter = f; rg.drawImage(o, 0, 0); return r; });
+  }
+  return out;
 }
-async function readTc(src) {             // a photo (data URL) in; out: { d: 8 digits or '', sure: false when the readings disagreed }
+function cleanLine(c) {                 // pure black on white (glare and smudges gone), only the numbers line, with white space round it
+  const W = c.width, H = c.height, g = c.getContext('2d', { willReadFrequently: true }), im = g.getImageData(0, 0, W, H), d = im.data, hist = new Array(256).fill(0);
+  for (let i = 0; i < d.length; i += 4) hist[d[i]]++;
+  const ink = new Uint8Array(W * H), rows = new Array(H).fill(0);
+  // ink = clearly darker than its own neighbourhood, so a wide soft glare patch drops out and only sharp strokes stay
+  const r = Math.max(6, Math.round(H * 0.18)), I = new Float64Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += d[4 * (y * W + x)]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + row; } }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const xa = Math.max(0, x - r), xb = Math.min(W, x + r + 1), ya = Math.max(0, y - r), yb = Math.min(H, y + r + 1);
+    const mean = (I[yb * (W + 1) + xb] - I[ya * (W + 1) + xb] - I[yb * (W + 1) + xa] + I[ya * (W + 1) + xa]) / ((xb - xa) * (yb - ya)), v = d[4 * (y * W + x)];
+    if (v < mean - 30 && v < 170) { ink[y * W + x] = 1; rows[y]++; }
+  }
+  // the numbers line: the tallest band of rows with ink across a good part of the width
+  let y0 = -1, y1 = -1, s = -1, bestH = 0;
+  for (let y = 0; y <= H; y++) { const on = y < H && rows[y] > W * 0.03; if (on && s < 0) s = y; if (!on && s >= 0) { if (y - s > bestH) { bestH = y - s; y0 = s; y1 = y; } s = -1; } }
+  if (y0 < 0) return c;
+  const pad = Math.round(bestH * 0.5), o = document.createElement('canvas'); o.width = W + pad * 2; o.height = bestH + pad * 2;
+  const og = o.getContext('2d'), oi = og.createImageData(o.width, o.height), od = oi.data; od.fill(255);
+  for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) if (ink[y * W + x]) { const j = 4 * ((y - y0 + pad) * o.width + x + pad); od[j] = od[j + 1] = od[j + 2] = 0; }
+  og.putImageData(oi, 0, 0); return o;
+}
+// hint: the seconds of the day the timecode is expected near (the Rode runs on time of day), or null
+const tcNear = (d, hint) => hint == null || Math.abs(((Math.floor(tcSecs(d)) - hint + 129600) % 86400) - 43200) <= 150;
+async function readTc(src, hint) {       // a photo (data URL) in; out: { d: 8 digits or '', sure: false when the readings disagreed or it is far from the clock }
   try {
     const img = new Image(); img.src = src; await img.decode();
     const w = await ocrStart(), votes = {}, done = new Set();
     const vote = (text, weight) => [...new Set(tcFromText(text))].forEach(d => { votes[d] = (votes[d] || 0) + weight; });
-    const agreed = () => { const ks = Object.keys(votes); return ks.length === 1 && votes[ks[0]] >= 3; };
-    // first, the glowing display on its own: two looks, and if they agree that is the answer
-    const glow = glowCrop(img);
-    if (glow) {
-      await w.setParameters({ tessedit_char_whitelist: '0123456789:', tessedit_pageseg_mode: '6' });
-      for (const [f, turn] of [['grayscale(1) invert(1) contrast(2)', true], ['grayscale(1) invert(1) contrast(3) blur(1px)', true], ['grayscale(1) invert(1) contrast(2)', false]]) {
-        vote((await w.recognize(glow(f, turn))).data.text, 1.5);
+    const agreed = () => { const ks = Object.keys(votes); return ks.length === 1 && votes[ks[0]] >= 3 && tcNear(ks[0], hint); };
+    // first, the glowing display on its own: a few looks at each likely strip, and if two agree (and fit the clock) that is the answer
+    const strips = glowCrops(img);
+    for (const strip of strips) {
+      for (const [f, turn, psm] of [['grayscale(1) invert(1)', true, '7'], ['grayscale(1) invert(1)', true, '6'], ['grayscale(1) invert(1) contrast(2)', true, '7'], ['grayscale(1) invert(1)', false, '7']]) {
+        await w.setParameters({ tessedit_char_whitelist: '0123456789:', tessedit_pageseg_mode: psm });
+        const text = (await w.recognize(cleanLine(strip(f, turn)))).data.text; vote(text, 1.5);
         if (agreed()) return { d: Object.keys(votes)[0], sure: true };
+        if ((text.match(/\d/g) || []).length < 4) break;      // nothing like a timecode in this strip
       }
     }
     // look at the whole photo, then read its number line again on its own, digits only (that counts double).
@@ -102,7 +137,9 @@ async function readTc(src) {             // a photo (data URL) in; out: { d: 8 d
         if (agreed()) return { d: Object.keys(votes)[0], sure: true };
       }
     }
-    const ks = Object.keys(votes).sort((a, b) => votes[b] - votes[a]);
-    return { d: ks[0] || '', sure: ks.length === 1 };
+    let ks = Object.keys(votes).sort((a, b) => votes[b] - votes[a]);
+    const near = ks.filter(d => tcNear(d, hint));           // readings that fit the clock win over ones that do not
+    if (near.length) ks = near.concat(ks.filter(d => !near.includes(d)));
+    return { d: ks[0] || '', sure: Object.keys(votes).length === 1 && tcNear(ks[0], hint) };
   } catch (e) { return { d: '', sure: false }; }
 }
