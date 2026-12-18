@@ -50,12 +50,44 @@ function lineCrops(r, c) {               // the lines that look like numbers, cu
       return { c: o, key: Math.round(b.y0 / 20) + '/' + (o.width > 0) + '/' + c.dataset.v };
     });
 }
+function glowCrop(img) {                // a timecode display glows white on black: find that strip of light and cut it out, big and dark-on-white
+  const k = Math.min(1, 600 / Math.max(img.naturalWidth, img.naturalHeight)), W = Math.round(img.naturalWidth * k), H = Math.round(img.naturalHeight * k);
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, m = new Uint8Array(W * H), rows = new Array(H).fill(0);
+  for (let i = 0; i < W * H; i++) { const r = px[4 * i], gg = px[4 * i + 1], b = px[4 * i + 2], mn = Math.min(r, gg, b), mx = Math.max(r, gg, b); if (mn > 150 && mx - mn < 80) { m[i] = 1; rows[(i / W) | 0]++; } }
+  let best = 0; for (let y = 1; y < H; y++) if (rows[y] > rows[best]) best = y;
+  if (rows[best] < 3) return null;
+  // the strip: rows either side of the brightest row that still have some light in them (small gaps allowed)
+  const lit = y => rows[y] >= Math.max(2, rows[best] * 0.08); let y0 = best, y1 = best, gap = 0;
+  for (let y = best - 1; y >= 0; y--) { if (lit(y)) { y0 = y; gap = 0; } else if (++gap > 3) break; }
+  gap = 0; for (let y = best + 1; y < H; y++) { if (lit(y)) { y1 = y; gap = 0; } else if (++gap > 3) break; }
+  let x0 = W, x1 = 0; for (let y = y0; y <= y1; y++) for (let x = 0; x < W; x++) if (m[y * W + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+  const h = y1 - y0 + 1; if (x1 - x0 < h * 2 || x1 - x0 > W * 0.9 || h > H * 0.4) return null;      // not a line of numbers
+  // how much the line slopes: the middle of the light in each column, fitted with a straight line
+  let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (let x = x0; x <= x1; x++) { let c = 0, s = 0; for (let y = y0; y <= y1; y++) if (m[y * W + x]) { c++; s += y; } if (c) { const cy = s / c; n++; sx += x; sy += cy; sxx += x * x; sxy += x * cy; } }
+  let a = n > 4 ? Math.atan((n * sxy - sx * sy) / (n * sxx - sx * sx || 1)) : 0; if (Math.abs(a) > 0.4) a = 0;
+  const cx = (x0 + x1) / 2 / k, cy = (y0 + y1) / 2 / k, bw = (x1 - x0 + h * 1.2) / k, bh = (h * Math.cos(a) + (x1 - x0) * Math.abs(Math.sin(a)) * 0.15 + h * 1.0) / k, s = Math.min(6 * k, 1400 / bw);
+  return (f, turn) => { const o = document.createElement('canvas'); o.width = Math.round(bw * s); o.height = Math.round(bh * s); const og = o.getContext('2d');
+    og.fillStyle = '#000'; og.fillRect(0, 0, o.width, o.height); og.imageSmoothingQuality = 'high';
+    og.translate(o.width / 2, o.height / 2); og.scale(s, s); if (turn !== false) og.rotate(-a); og.translate(-cx, -cy);
+    og.drawImage(img, 0, 0); const r = document.createElement('canvas'); r.width = o.width; r.height = o.height; const rg = r.getContext('2d'); rg.filter = f; rg.drawImage(o, 0, 0); return r; };
+}
 async function readTc(src) {             // a photo (data URL) in; out: { d: 8 digits or '', sure: false when the readings disagreed }
   try {
     const img = new Image(); img.src = src; await img.decode();
     const w = await ocrStart(), votes = {}, done = new Set();
     const vote = (text, weight) => [...new Set(tcFromText(text))].forEach(d => { votes[d] = (votes[d] || 0) + weight; });
     const agreed = () => { const ks = Object.keys(votes); return ks.length === 1 && votes[ks[0]] >= 3; };
+    // first, the glowing display on its own: two looks, and if they agree that is the answer
+    const glow = glowCrop(img);
+    if (glow) {
+      await w.setParameters({ tessedit_char_whitelist: '0123456789:', tessedit_pageseg_mode: '6' });
+      for (const [f, turn] of [['grayscale(1) invert(1) contrast(2)', true], ['grayscale(1) invert(1) contrast(3) blur(1px)', true], ['grayscale(1) invert(1) contrast(2)', false]]) {
+        vote((await w.recognize(glow(f, turn))).data.text, 1.5);
+        if (agreed()) return { d: Object.keys(votes)[0], sure: true };
+      }
+    }
     // look at the whole photo, then read its number line again on its own, digits only (that counts double).
     // Stop as soon as two different looks agree on one answer; only hard photos get all the looks.
     for (const c of ocrVariants(img)) {
