@@ -200,7 +200,8 @@ function drawShoot() {
   const ok = {};
   P.blocks.forEach((b, i) => {
     if (b.t === 'char' && b.x.trim()) { cue = i; n++; ok[i] = null; }
-    else if (b.t === 'dial' && b.x.trim() && cue >= 0) ok[cue] = ok[cue] !== false && good.has(b.id);
+    // the words of a speech: its dialogue, or words written straight after a direction, e.g. "(instantly) God no."
+    else if ((b.t === 'dial' || (b.t === 'paren' && /\)\s*\S/.test(b.x))) && b.x.trim() && cue >= 0) ok[cue] = ok[cue] !== false && good.has(b.id);
     else if (b.t === 'scene' || b.t === 'action' || b.t === 'trans') cue = -1;
   });
   els.forEach((e, i) => { const y = ok[i] === true; if (y) got++; e.classList.toggle('got', y); });
