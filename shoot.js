@@ -460,10 +460,10 @@ function takeSheet(t) {
   rs.forEach(b => b.onclick = () => { rate(t, b.dataset.r); pr(); }); pr();
   chips.forEach(b => { b.classList.toggle('on', notes().includes(b.dataset.c)); b.onclick = () => { b.classList.toggle('on'); keep(); drawShoot(); }; });
   box.oninput = keep;
-  // who the take is on: one name at a time. Tap it again for both or all of them
+  // who the take is on: tap each name that is in shot (as many as you like); tap again to take one off
   const ws = [...document.querySelectorAll('#panel-body .who button')];
   const pw = () => ws.forEach(b => b.classList.toggle('on', (t.who || []).includes(b.dataset.w)));
-  ws.forEach(b => b.onclick = () => { t.who = (t.who || []).includes(b.dataset.w) ? [] : [b.dataset.w]; saveNow(); pw(); drawShoot(); }); pw();
+  ws.forEach(b => b.onclick = () => { const w = b.dataset.w, o = t.who || []; t.who = o.includes(w) ? o.filter(x => x !== w) : o.concat([w]); saveNow(); pw(); drawShoot(); }); pw();
   // your own buttons: + Add a button makes one; press and hold one to remove it
   $('tk-add').onclick = () => { keep(); micOff(); addChip(t); };
   chips.filter(b => b.classList.contains('mine')).forEach(b => {
