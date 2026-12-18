@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver30';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver31';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const TRYOUT = false;               // true only for a private tryout page inside Claude: no PDF printing or updates there
 const $ = id => document.getElementById(id);
@@ -1377,7 +1377,7 @@ const HOW = `SHOOT (logging takes on set)
 - Press and hold any line, or its number, to edit it later: the handles come back, and - and + change the take number. New takes count on from the last one. Tap DONE.
 - Drawn it wrong? Rub out. Tap any line to see when it was logged, change it, or add a note. SPEAK turns what you say into the note. It uses the browser's own speech recognition, which needs signal on most phones and may send the sound to Google, Microsoft or Apple to turn it into words.
 - A speech number turns green when a GOOD take covers the whole speech.
-- TIMECODE, the red button on a line: photographs the timecode and tags it to that take. Type the numbers in later by tapping it again.
+- TIMECODE, the red button on a line: photographs the timecode and tags it to that take. The app reads the numbers off the photo by itself: tap the button again, check they match the photo, and tap Save.
 - On a two-person scene, tap a line and tap a name (e.g. DOREEN): the line stays solid through her speeches and turns dashed through the others'. Tap as many names as are in shot, e.g. both on a sofa. SAME AGAIN keeps the names; tap a name again to take it off.
 - The quick buttons start with the script's character names, then CU, MID, WIDE, 2-SHOT, BAG, DRONE, POCKET-4, ESTABLISHING. Each script keeps its own: + Add a button, or press and hold one to remove it. A 2-SHOT take is drawn as a double line. SAME AGAIN keeps the shot type and the names.
 - LINK (in the ... menu, and on the start screen): one phone SHOWs a QR code, the other SCANs it. Start of day: the director shows, the script supervisor scans, and the script arrives. Dinner or wrap: swap round to bring the takes back. No signal needed. Timecode photos stay on the phone that took them; typed numbers travel, and SHOW warns you if any photo still needs its numbers typed.

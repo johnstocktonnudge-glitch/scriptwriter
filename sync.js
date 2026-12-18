@@ -35,7 +35,7 @@ async function linkFrames() {
   commit && commit();
   const s = SH(), at = scriptStamp(P); saveNow();
   const pack = { v: 1, p: { id: P.id, name: P.name, title: P.title || '', author: P.author || '', at, b: scriptOf(P) },
-    s: { takes: s.takes, tc: s.tc.map(x => Object.assign({}, x, { pic: false, from: x.pic ? 1 : 0 })), gone: s.gone || [], fps: s.fps, fpsSet: !!s.fpsSet, quick: s.quick } };
+    s: { takes: s.takes, tc: s.tc.map(x => { const y = Object.assign({}, x, { pic: false, from: x.pic ? 1 : 0 }); delete y.guess; delete y.reading; delete y.unsure; return y; }), gone: s.gone || [], fps: s.fps, fpsSet: !!s.fpsSet, quick: s.quick } };
   const text = JSON.stringify(pack), z = await squash(text);
   const body = z ? 'z' + toB64(z) : 'u' + toB64(new TextEncoder().encode(text));
   const id = Math.random().toString(36).slice(2, 6), n = Math.ceil(body.length / CHUNK), out = [];
@@ -59,7 +59,7 @@ async function linkShowPanel(skipCheck) {
   if (!P || !P.blocks.some(b => b.x.trim())) { toast('Open the script you want to share first.', 3000); return; }
   const left = skipCheck === true ? [] : untypedTc();
   if (left.length) {                     // photos with no numbers typed: their timecode would not go across
-    panel('<h3>Timecode not typed in</h3><p class="warn">' + left.length + (left.length === 1 ? ' timecode photo has' : ' timecode photos have') + ' no numbers typed in. Photos do not go across in LINK, so ' + (left.length === 1 ? 'that timecode' : 'those timecodes') + ' would be lost on the other phone.</p>',
+    panel('<h3>Timecode not typed in</h3><p class="warn">' + left.length + (left.length === 1 ? ' timecode photo has' : ' timecode photos have') + ' no numbers typed in, or a reading not yet checked. Photos do not go across in LINK, so ' + (left.length === 1 ? 'that timecode' : 'those timecodes') + ' would be lost on the other phone.</p>',
       [{ label: 'Show anyway', cls: '', fn: () => { setTimeout(() => linkShowPanel(true), 0); } },
        { label: 'Type them now', cls: 'accent', fn: () => { setTimeout(() => typeTcThen(() => linkShowPanel(true)), 0); } }]);
     return;

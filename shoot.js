@@ -490,7 +490,7 @@ function takeSheet(t) {
   $('tk-fix').onclick = () => { keep(); micOff(); $('panel').hidden = true; fixLine(t); };
   // the red button: a photo of the timecode, tagged to this take. Once tagged, it shows the numbers and opens them
   const tag = SH().tc.find(x => x.take === t.n), tb = $('tk-tc');
-  tb.lastChild.textContent = !tag ? 'TIMECODE' : tcOk(tag.tc) ? tcShow(tag.tc) : 'TYPE NUMBERS';
+  tb.lastChild.textContent = !tag ? 'TIMECODE' : tcOk(tag.tc) ? tcShow(tag.tc) : tag.guess ? 'CHECK ' + tcShow(tag.guess) : 'TYPE NUMBERS';
   tb.classList.toggle('on', !!tag);
   tb.onclick = () => {
     keep(); micOff();
@@ -564,7 +564,7 @@ function takesPanel() {
 /* ---------- timecode: one photo each time the kit is switched on gives every line its timecode ---------- */
 const tcDigits = s => String(s || '').replace(/\D/g, '').slice(0, 8);
 const tcShow = s => tcDigits(s).replace(/(\d\d)(?=\d)/g, '$1:');
-const nomFps = () => Math.round(+SH().fps);
+const nomFps = () => Math.round(+(P ? SH().fps : FPS_DEFAULT));
 function tcOk(s) { const d = tcDigits(s); return d.length === 8 && +d.slice(0, 2) < 24 && +d.slice(2, 4) < 60 && +d.slice(4, 6) < 60 && +d.slice(6, 8) < nomFps(); }
 const tcSecs = s => { const d = tcDigits(s); return +d.slice(0, 2) * 3600 + +d.slice(2, 4) * 60 + +d.slice(4, 6) + +d.slice(6, 8) / nomFps(); };
 const tcRate = () => { const f = +SH().fps; return f === 23.976 || f === 29.97 ? 1000 / 1001 : 1; };   // these run slightly slow against a clock
@@ -648,7 +648,8 @@ function tcAdd(kind, at, pic, take) {
   if (t) x.take = take;
   if (pic) { PIX[x.id] = pic; pixDb('readwrite', st => st.put(pic, x.id)).catch(() => {}); x.pic = true; }
   SH().tc.push(x); saveNow();
-  if (t && pic) { takeSheet(t); $('tk-hint').textContent = 'Photo saved. Type the numbers when you have time.'; }   // no typing on set
+  if (pic) ocrFor(x);                    // read the numbers off the photo in the background
+  if (t && pic) { takeSheet(t); $('tk-hint').textContent = 'Photo saved. Reading the numbers...'; }   // no typing on set
   else tcEdit(x, t ? () => takeSheet(t) : tcPanel);
 }
 $('tcpic').onchange = async e => {
@@ -658,21 +659,45 @@ $('tcpic').onchange = async e => {
   let pic = null; try { pic = await shrink(f); } catch (x) { toast('That photo could not be read. Type the numbers instead.', 3500); }
   tcAdd(e.target.dataset.k, at, pic, +e.target.dataset.take || 0);
 };
+function ocrFor(x) {                     // read a photo's numbers; they wait as a guess until someone checks them
+  if (x.tc || x.reading || typeof readTc !== 'function') return Promise.resolve();
+  x.reading = true;
+  return (async () => {
+    let p = PIX[x.id]; if (!p) { try { p = await pixDb('readonly', st => st.get(x.id)); } catch (e) {} }
+    const got = p ? await readTc(p) : { d: '' }, d = got.d;
+    delete x.reading;
+    if (d && !x.tc) { x.guess = d; x.unsure = !got.sure; saveNow(); }
+    const i = $('tc-in');                // the panel for this photo is open: fill it in
+    if (i && i.dataset.id === x.id && !i.value) { i.value = d ? tcShow(d) : ''; tcSay(d ? (x.unsure ? 'unsure' : 'read') : 'none'); }
+    const h = $('tk-hint'), tb = $('tk-tc');   // the take panel is open
+    if (h && tb && h.textContent.startsWith('Photo saved')) {
+      h.textContent = d ? 'Read the photo as ' + tcShow(d) + (x.unsure ? ', but not sure' : '') + '. Tap the red button to check it.' : 'Could not read the photo. Tap the red button to type the numbers.';
+      tb.lastChild.textContent = d ? 'CHECK ' + tcShow(d) : 'TYPE NUMBERS';
+    }
+  })();
+}
+function tcSay(k) {
+  const h = $('tc-read'); if (!h) return;
+  h.textContent = { read: 'Read from the photo. Check it matches, then tap Save.', unsure: 'Not sure of this reading. Check every number against the photo.', none: 'Could not read the photo. Type the numbers.', busy: 'Reading the numbers from the photo...' }[k] || '';
+  h.className = 'tc-read ' + k;
+}
 async function tcEdit(x, back) {           // back: where to go afterwards
   const d = new Date(x.at);
   const drop = () => { const s = SH(); s.gone = (s.gone || []).concat([x.id]).slice(-1000); s.tc = s.tc.filter(q => q !== x); pixDb('readwrite', st => st.delete(x.id)).catch(() => {}); saveNow(); };
-  panel('<h3>' + esc(x.take ? tcName(x) + ': timecode' : tcName(x)) + '</h3><div id="tc-pic"></div><label for="tc-in">Timecode (8 numbers)</label><input id="tc-in" class="tcin" inputmode="numeric" autocomplete="off" placeholder="00:00:00:00" value="' + esc(tcShow(x.tc)) + '">' +
+  panel('<h3>' + esc(x.take ? tcName(x) + ': timecode' : tcName(x)) + '</h3><div id="tc-pic"></div><label for="tc-in">Timecode (8 numbers)</label><input id="tc-in" class="tcin" inputmode="numeric" autocomplete="off" placeholder="00:00:00:00" data-id="' + esc(x.id) + '" value="' + esc(tcShow(x.tc || x.guess || '')) + '"><div id="tc-read"></div>' +
     '<label for="tc-at">Time it was taken</label><input id="tc-at" type="time" step="1" value="' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':') + '">',
     [{ label: 'Delete', cls: 'danger', fn: () => { ask('Delete this timecode reading?', 'Delete', () => { drop(); setTimeout(back, 0); }); return false; } },
      { label: x.pic || x.tc ? 'Later' : 'Cancel', cls: '', fn: () => { if (!x.pic && !x.tc) drop(); back(); return false; } },
      { label: 'Save', cls: 'accent', fn: () => {
        if (!tcOk($('tc-in').value)) { toast('That needs 8 numbers, like 14:32:10:05. The last two must be under ' + nomFps() + '.', 3500); return false; }
-       x.tc = tcDigits($('tc-in').value);
+       x.tc = tcDigits($('tc-in').value); delete x.guess; delete x.unsure;
        const v = $('tc-at').value.split(':').map(Number);
        if (v.length >= 2 && v.every(q => !isNaN(q))) { const nd = new Date(x.at); nd.setHours(v[0], v[1], v[2] || 0, 0); if (Math.floor(nd / 1000) !== Math.floor(x.at / 1000)) x.at = +nd; }
        saveNow(); back(); return false;
      } }]);
-  const i = $('tc-in'); i.oninput = () => { i.value = tcShow(i.value); };
+  const i = $('tc-in'); i.oninput = () => { i.value = tcShow(i.value); tcSay(''); };
+  if (!x.tc && x.guess) tcSay(x.unsure ? 'unsure' : 'read');
+  else if (!x.tc && x.pic) { tcSay(x.reading || typeof readTc === 'function' ? 'busy' : ''); ocrFor(x); }
   if (x.pic) {
     let p = PIX[x.id]; if (!p) { try { p = await pixDb('readonly', st => st.get(x.id)); } catch (e) {} }
     if (p && $('tc-pic')) { const im = new Image(); im.className = 'tcpic'; im.alt = 'Timecode photo'; im.src = p; $('tc-pic').appendChild(im); }

@@ -1,0 +1,69 @@
+/* ScriptWriter - reading the timecode off a photo, on the phone itself (no signal needed once installed).
+   Uses Tesseract (in the ocr folder), told to look only for digits. It fills the box; a person always checks it and taps Save.
+   A reading is kept as x.guess until it is checked, so an unchecked reading never counts as typed in. */
+'use strict';
+let ocrWorker = null;
+function ocrStart() {
+  if (ocrWorker) return ocrWorker;
+  ocrWorker = (async () => {
+    await loadLib('ocr/tesseract.min.js', 'Tesseract');
+    const w = await Tesseract.createWorker('eng', 1, { workerPath: 'ocr/worker.min.js', corePath: 'ocr/', langPath: 'ocr/', gzip: true, workerBlobURL: false });
+    return w;
+  })();
+  ocrWorker.catch(() => { ocrWorker = null; });
+  return ocrWorker;
+}
+function ocrVariants(img) {              // the photo as it is, and turned to dark-on-light, both made big and grey
+  const out = [], k = Math.min(2.2, 1500 / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+  for (const invert of [true, false]) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.filter = 'grayscale(1)' + (invert ? ' invert(1)' : ''); g.drawImage(img, 0, 0, w, h);
+    out.push(c);
+  }
+  // a display glows: if most of the photo is dark, the turned-round one goes first
+  const t = document.createElement('canvas'); t.width = t.height = 32; const tg = t.getContext('2d'); tg.drawImage(img, 0, 0, 32, 32);
+  const d = tg.getImageData(0, 0, 32, 32).data; let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+  return sum / (32 * 32 * 3) < 110 ? out : out.reverse();
+}
+function tcFromText(text) {              // every real timecode in the text, e.g. 14:32:10:05; pairs must be split by : ; . or ,
+  const t = String(text).replace(/[oOQD]/g, '0').replace(/[lI|!]/g, '1').replace(/[sS]/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
+  const out = [], strict = /(\d)\s?(\d)\s?[:;.,]\s?(\d)\s?(\d)\s?[:;.,]\s?(\d)\s?(\d)\s?[:;.,]\s?(\d)\s?(\d)/g;
+  for (const line of t.split('\n').concat([t.replace(/\n/g, ' ')])) {
+    let m; strict.lastIndex = 0;
+    while ((m = strict.exec(line))) {
+      const before = line[m.index - 1], after = line[m.index + m[0].length];
+      const d = m.slice(1, 9).join('');
+      if (!/\d/.test(before || '') && !/\d/.test(after || '') && tcOk(d)) out.push(d);
+      strict.lastIndex = m.index + 1;
+    }
+  }
+  return out;
+}
+function lineCrops(r, c) {               // the lines that look like numbers, cut out and enlarged for a second, digits-only read
+  const lines = (r.data.blocks || []).flatMap(b => (b.paragraphs || []).flatMap(p => p.lines || []));
+  return lines.map(l => ({ l, n: (l.text.match(/[0-9oOlIsSBZ]/g) || []).length }))
+    .filter(o => o.n >= 4).sort((a, b) => b.n - a.n).slice(0, 2).map(({ l }) => {
+      const b = l.bbox, h = b.y1 - b.y0, x0 = Math.max(0, b.x0 - h * 1.5), x1 = Math.min(c.width, b.x1 + h * 3), y0 = Math.max(0, b.y0 - h * 0.35), y1 = Math.min(c.height, b.y1 + h * 0.35);
+      const k = Math.min(3, 1400 / (x1 - x0)), o = document.createElement('canvas'); o.width = Math.round((x1 - x0) * k); o.height = Math.round((y1 - y0) * k);
+      const g = o.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, o.width, o.height); g.drawImage(c, x0, y0, x1 - x0, y1 - y0, 0, 0, o.width, o.height);
+      return o;
+    });
+}
+async function readTc(src) {             // a photo (data URL) in; out: { d: 8 digits or '', sure: false when the readings disagreed }
+  try {
+    const img = new Image(); img.src = src; await img.decode();
+    const w = await ocrStart(), votes = {}, crops = [];
+    const vote = (text, weight) => [...new Set(tcFromText(text))].forEach(d => { votes[d] = (votes[d] || 0) + weight; });
+    // first looks at the whole photo (as it is and turned round; as one block and as scattered text)
+    for (const psm of ['11', '6']) {
+      await w.setParameters({ tessedit_char_whitelist: '', tessedit_pageseg_mode: psm });
+      for (const c of ocrVariants(img)) { const r = await w.recognize(c, {}, { text: true, blocks: true }); vote(r.data.text, 1); crops.push(...lineCrops(r, c)); }
+    }
+    // then the number lines on their own, digits only: these count for more
+    await w.setParameters({ tessedit_char_whitelist: '0123456789:', tessedit_pageseg_mode: '7' });
+    for (const c of crops.slice(0, 4)) { const r = await w.recognize(c); vote(r.data.text, 2); }
+    const ks = Object.keys(votes).sort((a, b) => votes[b] - votes[a]);
+    return { d: ks[0] || '', sure: ks.length === 1 };
+  } catch (e) { return { d: '', sure: false }; }
+}

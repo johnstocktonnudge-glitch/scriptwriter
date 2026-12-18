@@ -4,6 +4,8 @@ qrcode.js - QR Code Generator for JavaScript, Copyright (c) 2009 Kazuhiko Arase.
 
 fflate.js - fflate 0.8.2, Copyright (c) 2023 Arjun Barrett. MIT licence.
 
+ocr/ - Tesseract.js 5.1.1 and tesseract.js-core 5.1.1 (Apache License 2.0, same text as below), with the English data from @tesseract.js-data/eng (MIT).
+
 jsQR.js - jsQR 1.4.0, Copyright 2017 Cosmo Wolfe. Apache License 2.0, full text below.
 
                                  Apache License
