@@ -148,3 +148,6 @@ body.shoot #panel-box:has(.tkhead) #panel-buttons .pill { min-height: 46px; padd
 .lk-bar { height: 10px; background: #333; border-radius: 5px; overflow: hidden; margin-top: 8px; } .lk-bar i { display: block; height: 100%; width: 0; background: #3ec46d; transition: width .2s; }
 
 .tc-read { font-size: 14px; padding: 4px 0; } .tc-read.read { color: #8fe0a6; } .tc-read.none, .tc-read.unsure { color: #ffcf66; } .tc-read.unsure { font-weight: 700; } .tc-read.busy { color: #bbb; }
+
+#tk-tc.busy span { animation: tcblink 1s ease-in-out infinite; } @keyframes tcblink { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { #tk-tc.busy span { animation: none; } }

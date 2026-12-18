@@ -490,7 +490,8 @@ function takeSheet(t) {
   $('tk-fix').onclick = () => { keep(); micOff(); $('panel').hidden = true; fixLine(t); };
   // the red button: a photo of the timecode, tagged to this take. Once tagged, it shows the numbers and opens them
   const tag = SH().tc.find(x => x.take === t.n), tb = $('tk-tc');
-  tb.lastChild.textContent = !tag ? 'TIMECODE' : tcOk(tag.tc) ? tcShow(tag.tc) : tag.guess ? 'CHECK ' + tcShow(tag.guess) : 'TYPE NUMBERS';
+  tb.lastChild.textContent = !tag ? 'TIMECODE' : tcOk(tag.tc) ? tcShow(tag.tc) : tag.guess ? 'CHECK ' + tcShow(tag.guess) : tag.reading ? 'READING...' : 'TYPE NUMBERS';
+  tb.classList.toggle('busy', !!(tag && tag.reading && !tag.tc));
   tb.classList.toggle('on', !!tag);
   tb.onclick = () => {
     keep(); micOff();
@@ -642,14 +643,15 @@ function tcNew(kind) {
      { label: 'No photo', cls: '', fn: () => { tcAdd(kind, Date.now()); return false; } },
      { label: 'Take the photo', cls: 'accent', fn: () => { tcCamera(kind); return false; } }]);
 }
-function tcCamera(kind, take) { const i = $('tcpic'); i.value = ''; i.dataset.k = kind; i.dataset.take = take || ''; i.click(); }
+function tcCamera(kind, take) { if (typeof ocrStart === 'function') ocrStart();   // the reader starts up while the camera is open
+  const i = $('tcpic'); i.value = ''; i.dataset.k = kind; i.dataset.take = take || ''; i.click(); }
 function tcAdd(kind, at, pic, take) {
   const x = { id: uid(), kind, at, tc: '' }, t = take && SH().takes.find(q => q.n === take);
   if (t) x.take = take;
   if (pic) { PIX[x.id] = pic; pixDb('readwrite', st => st.put(pic, x.id)).catch(() => {}); x.pic = true; }
   SH().tc.push(x); saveNow();
   if (pic) ocrFor(x);                    // read the numbers off the photo in the background
-  if (t && pic) { takeSheet(t); $('tk-hint').textContent = 'Photo saved. Reading the numbers...'; }   // no typing on set
+  if (t && pic) { takeSheet(t); $('tk-hint').textContent = 'Photo saved. Reading the numbers...'; $('tk-tc').lastChild.textContent = 'READING...'; $('tk-tc').classList.add('busy'); }   // no typing on set
   else tcEdit(x, t ? () => takeSheet(t) : tcPanel);
 }
 $('tcpic').onchange = async e => {
@@ -672,7 +674,7 @@ function ocrFor(x) {                     // read a photo's numbers; they wait as
     const h = $('tk-hint'), tb = $('tk-tc');   // the take panel is open
     if (h && tb && h.textContent.startsWith('Photo saved')) {
       h.textContent = d ? 'Read the photo as ' + tcShow(d) + (x.unsure ? ', but not sure' : '') + '. Tap the red button to check it.' : 'Could not read the photo. Tap the red button to type the numbers.';
-      tb.lastChild.textContent = d ? 'CHECK ' + tcShow(d) : 'TYPE NUMBERS';
+      tb.lastChild.textContent = d ? 'CHECK ' + tcShow(d) : 'TYPE NUMBERS'; tb.classList.remove('busy');
     }
   })();
 }
