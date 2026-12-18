@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver35';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver36';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const TRYOUT = false;               // true only for a private tryout page inside Claude: no PDF printing or updates there
 const $ = id => document.getElementById(id);
@@ -1486,10 +1486,13 @@ $('m-update').onclick = async () => {
     // The service worker fetches the new version as a whole; the saved copy stays until it has fully arrived.
     const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
     if (!reg) { location.replace(location.pathname + '?v=' + encodeURIComponent(found[1]) + '&t=' + Date.now()); return; }
+    // the phone may have fetched the new version by itself already: then just open it
+    const ready = async () => { try { const hit = await caches.match('app.js'); return !!hit && (await hit.text()).includes("APP_VER = '" + found[1] + "'"); } catch (e) { return false; } };
+    if (!reg.installing && await ready()) { location.replace(location.pathname + '?v=' + encodeURIComponent(found[1]) + '&t=' + Date.now()); return; }
     const oldActive = reg.active;
     const done = new Promise((res, rej) => {
       navigator.serviceWorker.addEventListener('controllerchange', () => res(), { once: true });
-      const poll = setInterval(() => { if (reg.active && reg.active !== oldActive && reg.active.state === 'activated') { clearInterval(poll); res(); } }, 300);
+      const poll = setInterval(async () => { if ((reg.active && reg.active !== oldActive && reg.active.state === 'activated') || (!reg.installing && await ready())) { clearInterval(poll); res(); } }, 500);
       reg.addEventListener('updatefound', () => {
         const w = reg.installing;
         if (w) w.addEventListener('statechange', () => { if (w.state === 'redundant' && reg.active === oldActive) rej(new Error('install failed')); });
