@@ -67,6 +67,8 @@ function applyShoot(on) {                // also called when a script opens
   const keep = blockAt($('scroller').scrollTop);
   document.body.classList.toggle('shoot', on);
   if (on && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  // get the timecode reader started now, while nothing else is happening: a phone pauses the app while its camera is open
+  if (on && typeof ocrStart === 'function') setTimeout(() => { if (shooting) ocrStart(); }, 2500);
   page.querySelectorAll('textarea').forEach(t => { t.readOnly = on; t.tabIndex = on ? -1 : 0; });
   charW = 0; sizeAll(); updatePages(); queueHL();
   if (!on) { page.querySelectorAll('.got,.cov').forEach(e => e.classList.remove('got', 'cov')); ['shlines', 'drawzone'].forEach(id => { if ($(id)) $(id).remove(); }); }

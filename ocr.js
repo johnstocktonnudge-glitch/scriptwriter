@@ -14,7 +14,7 @@ function ocrStart() {
   return ocrWorker;
 }
 function ocrVariants(img) {              // the photo as it is, and turned to dark-on-light, both made big and grey
-  const out = [], k = Math.min(2, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+  const out = [], k = Math.min(2, 800 / Math.max(img.naturalWidth, img.naturalHeight));
   const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
   for (const invert of [true, false]) {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
