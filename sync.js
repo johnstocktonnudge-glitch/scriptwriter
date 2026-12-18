@@ -96,10 +96,13 @@ async function linkScanPanel() {
   if (!read) {
     try { await loadLib('jsQR.js', 'jsQR'); } catch (e) { $('lk-say').textContent = 'The scanner could not load. Check for updates with signal, then try again.'; return; }
     const cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true });
+    let turn = 0;
     read = async v => {
-      // only the middle of the picture, at a modest size: much quicker on iPhones and iPads, and the code is held in the middle anyway
-      const sz = Math.min(v.videoWidth, v.videoHeight) * 0.85, sx = (v.videoWidth - sz) / 2, sy = (v.videoHeight - sz) / 2;
-      cv.width = cv.height = Math.min(640, Math.round(sz)); g.drawImage(v, sx, sy, sz, sz, 0, 0, cv.width, cv.height);
+      // takes turns: the middle of the picture (quick), then the whole picture at the old Ver33 size (so nothing is missed)
+      const W = v.videoWidth, H = v.videoHeight; let sx = 0, sy = 0, sw = W, sh = H;
+      if (turn++ % 2 === 0) { const sz = Math.min(W, H) * 0.85; sx = (W - sz) / 2; sy = (H - sz) / 2; sw = sh = sz; }
+      const k = Math.min(1, 960 / Math.max(sw, sh)); cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
+      g.drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
       const r = jsQR(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
       return r ? [r.data] : [];
     };
@@ -117,7 +120,7 @@ function haveScript(meta) {              // does this phone already have this sc
   return scriptStamp(p) >= meta.at;
 }
 function linkRead(read, v) {             // collect the codes, in any order, until all that are needed are in
-  const got = { a: {}, b: {} }, n = { a: 0, b: 0 }; let set = null, old = null, busy = false, last = 0, packA = null, needB = null, finishing = false;
+  const got = { a: {}, b: {} }, n = { a: 0, b: 0 }; let set = null, old = null, busy = false, last = 0, packA = null, needB = null, finishing = false, seenNewer = false;
   const say = $('lk-say');
   say.textContent = 'Looking for a code...';
   const finish = (fn) => { finishing = true; linkStop(); try { navigator.vibrate && navigator.vibrate(60); } catch (e) {} fn(); };
@@ -132,6 +135,7 @@ function linkRead(read, v) {             // collect the codes, in any order, unt
         if (p[0] === LINK_TAG && p.length >= 5) {            // codes from a phone still on Ver28 to Ver33
           const [, id, i, k] = p; if (!old || old.id !== id) old = { id, n: +k, got: {} }; old.got[i] = p.slice(4).join('|'); continue;
         }
+        if (/^SWL\d+$/.test(p[0]) && p[0] !== LINK_TAG2) { say.textContent = 'The other phone has a newer version of ScriptWriter. Check for updates on this phone, then scan again.'; seenNewer = true; continue; }
         if (p[0] !== LINK_TAG2 || p.length < 6) continue;
         const [, id, part, i, k] = p;
         if (!set || set.id !== id) { set = { id }; got.a = {}; got.b = {}; packA = null; needB = null; }
