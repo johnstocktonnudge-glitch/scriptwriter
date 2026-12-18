@@ -48,9 +48,22 @@ function drawQR(cv, text) {
   g.fillStyle = '#fff'; g.fillRect(0, 0, size, size); g.fillStyle = '#000';
   for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) if (q.isDark(r, c)) g.fillRect(Math.floor((c + quiet) * cell), Math.floor((r + quiet) * cell), Math.ceil(cell), Math.ceil(cell));
 }
-async function linkShowPanel() {
+function untypedTc() { return P && P.shoot ? (P.shoot.tc || []).filter(x => x.pic && !tcOk(x.tc)).sort((a, b) => a.at - b.at) : []; }
+function typeTcThen(done, list) {        // each untyped photo once, in time order (Later skips one), then carry on
+  list = list || untypedTc();
+  const x = list.shift(); if (!x) { done(); return; }
+  tcEdit(x, () => setTimeout(() => typeTcThen(done, list), 0));
+}
+async function linkShowPanel(skipCheck) {
   linkStop();
   if (!P || !P.blocks.some(b => b.x.trim())) { toast('Open the script you want to share first.', 3000); return; }
+  const left = skipCheck === true ? [] : untypedTc();
+  if (left.length) {                     // photos with no numbers typed: their timecode would not go across
+    panel('<h3>Timecode not typed in</h3><p class="warn">' + left.length + (left.length === 1 ? ' timecode photo has' : ' timecode photos have') + ' no numbers typed in. Photos do not go across in LINK, so ' + (left.length === 1 ? 'that timecode' : 'those timecodes') + ' would be lost on the other phone.</p>',
+      [{ label: 'Show anyway', cls: '', fn: () => { setTimeout(() => linkShowPanel(true), 0); } },
+       { label: 'Type them now', cls: 'accent', fn: () => { setTimeout(() => typeTcThen(() => linkShowPanel(true)), 0); } }]);
+    return;
+  }
   panel('<h3>LINK: show</h3><p>On the other phone: LINK, then SCAN, and point it at this.</p><canvas id="lk-qr" width="720" height="720"></canvas><div id="lk-say" class="lk-say">Getting ready...</div>',
     [{ label: 'Done', cls: 'light', fn: () => { linkStop(); } }]);
   let frames;
