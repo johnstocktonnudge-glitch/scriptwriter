@@ -7,7 +7,7 @@
    - takes: new ones added, changed ones updated (the most recently changed copy wins), rubbed-out ones removed
    Timecode photos are too big for QR codes and stay on the phone that took them; their typed numbers do travel. */
 'use strict';
-const LINK_TAG = 'SWL1', CHUNK = 420, FRAME_MS = 300;
+const LINK_TAG = 'SWL1', LINK_TAG2 = 'SWL2', CHUNK = 420, FRAME_MS = 300;
 let linkCam = null, linkLoop = null, linkShow = null, linkLock = null;
 
 /* ---------- small helpers ---------- */
@@ -31,16 +31,18 @@ function scriptStamp(p) {                // changes only when the words of the s
 }
 
 /* ---------- what is shown ---------- */
+/* Two sets of codes go round together: 'a' = the takes plus a note of which script, 'b' = the script itself.
+   The 'a' codes come round between every few 'b' codes, so a phone that already has the script finishes as soon as it has them. */
+async function packBody(obj) { return 'z' + toB64(await squash(JSON.stringify(obj))); }
+function cut(body, part, id) { const n = Math.max(1, Math.ceil(body.length / CHUNK)), out = []; for (let i = 0; i < n; i++) out.push([LINK_TAG2, id, part, i + 1, n, body.slice(i * CHUNK, (i + 1) * CHUNK)].join('|')); return out; }
 async function linkFrames() {
   commit && commit();
-  const s = SH(), at = scriptStamp(P); saveNow();
-  const pack = { v: 1, p: { id: P.id, name: P.name, title: P.title || '', author: P.author || '', at, b: scriptOf(P) },
+  const s = SH(), at = scriptStamp(P), b = scriptOf(P); saveNow();
+  const a = { v: 2, p: { id: P.id, name: P.name, title: P.title || '', author: P.author || '', at, h: hashStr(JSON.stringify(b)) },
     s: { takes: s.takes, tc: s.tc.map(x => { const y = Object.assign({}, x, { pic: false, from: x.pic ? 1 : 0 }); delete y.guess; delete y.reading; delete y.unsure; return y; }), gone: s.gone || [], fps: s.fps, fpsSet: !!s.fpsSet, quick: s.quick } };
-  const text = JSON.stringify(pack), z = await squash(text);
-  const body = z ? 'z' + toB64(z) : 'u' + toB64(new TextEncoder().encode(text));
-  const id = Math.random().toString(36).slice(2, 6), n = Math.ceil(body.length / CHUNK), out = [];
-  for (let i = 0; i < n; i++) out.push(LINK_TAG + '|' + id + '|' + (i + 1) + '|' + n + '|' + body.slice(i * CHUNK, (i + 1) * CHUNK));
-  return out;
+  const id = Math.random().toString(36).slice(2, 6), A = cut(await packBody(a), 'a', id), B = cut(await packBody(b), 'b', id), out = [];
+  for (let k = 0; k < B.length; k += 3) out.push(...A, ...B.slice(k, k + 3));
+  return { frames: out, codes: A.length + B.length };
 }
 function drawQR(cv, text) {
   const q = qrcode(0, 'L'); q.addData(text, 'Byte'); q.make();
@@ -67,10 +69,11 @@ async function linkShowPanel(skipCheck) {
   panel('<h3>LINK: show</h3><p>On the other phone: LINK, then SCAN, and point it at this.</p><canvas id="lk-qr" width="720" height="720"></canvas><div id="lk-say" class="lk-say">Getting ready...</div>',
     [{ label: 'Done', cls: 'light', fn: () => { linkStop(); } }]);
   let frames;
-  try { await loadLib('qrcode.js', 'qrcode'); frames = await linkFrames(); }
+  let codes = 0;
+  try { await loadLib('qrcode.js', 'qrcode'); ({ frames, codes } = await linkFrames()); }
   catch (e) { $('lk-say').textContent = 'The QR codes could not be made. Check for updates with signal, then try again.'; return; }
   const s = SH();
-  $('lk-say').textContent = '"' + P.name + '": the script and ' + s.takes.length + (s.takes.length === 1 ? ' take' : ' takes') + (frames.length > 1 ? ', in ' + frames.length + ' codes that change by themselves' : '');
+  $('lk-say').textContent = '"' + P.name + '": the script and ' + s.takes.length + (s.takes.length === 1 ? ' take' : ' takes') + ', in ' + codes + ' codes that change by themselves';
   try { linkLock = await navigator.wakeLock.request('screen'); } catch (e) {}          // keep the screen on while it is shown
   let k = 0; const cv = $('lk-qr'), step = () => { if (!cv.isConnected) { linkStop(); return; } drawQR(cv, frames[k]); cv.dataset.n = k + 1; k = (k + 1) % frames.length; };
   step(); if (frames.length > 1) linkShow = setInterval(step, FRAME_MS);
@@ -94,8 +97,10 @@ async function linkScanPanel() {
     try { await loadLib('jsQR.js', 'jsQR'); } catch (e) { $('lk-say').textContent = 'The scanner could not load. Check for updates with signal, then try again.'; return; }
     const cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true });
     read = async v => {
-      const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight)); cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
-      g.drawImage(v, 0, 0, cv.width, cv.height); const r = jsQR(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
+      // only the middle of the picture, at a modest size: much quicker on iPhones and iPads, and the code is held in the middle anyway
+      const sz = Math.min(v.videoWidth, v.videoHeight) * 0.85, sx = (v.videoWidth - sz) / 2, sy = (v.videoHeight - sz) / 2;
+      cv.width = cv.height = Math.min(640, Math.round(sz)); g.drawImage(v, sx, sy, sz, sz, 0, 0, cv.width, cv.height);
+      const r = jsQR(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
       return r ? [r.data] : [];
     };
   }
@@ -106,32 +111,49 @@ async function linkScanPanel() {
   v.srcObject = linkCam; try { await v.play(); } catch (e) {}
   linkRead(read, v);
 }
-function linkRead(read, v) {             // collect the codes, in any order, until all of one set are in
-  const got = {}; let set = null, busy = false, last = 0;
+function haveScript(meta) {              // does this phone already have this script, or a newer copy of it?
+  const p = ls.json(PK(meta.id), null); if (!p) return false;
+  if (hashStr(JSON.stringify(scriptOf(p))) === meta.h) return true;
+  return scriptStamp(p) >= meta.at;
+}
+function linkRead(read, v) {             // collect the codes, in any order, until all that are needed are in
+  const got = { a: {}, b: {} }, n = { a: 0, b: 0 }; let set = null, old = null, busy = false, last = 0, packA = null, needB = null, finishing = false;
   const say = $('lk-say');
   say.textContent = 'Looking for a code...';
+  const finish = (fn) => { finishing = true; linkStop(); try { navigator.vibrate && navigator.vibrate(60); } catch (e) {} fn(); };
   const tick = async now => {
-    if (!v.isConnected) { linkStop(); return; }
+    if (!v.isConnected || finishing) { if (!finishing) linkStop(); return; }
     linkLoop = requestAnimationFrame(tick);
-    if (busy || now - last < 90 || v.readyState < 2) return;
+    if (busy || now - last < 60 || v.readyState < 2) return;
     busy = true; last = now;
     try {
       for (const raw of await read(v)) {
-        const p = String(raw).split('|'); if (p[0] !== LINK_TAG || p.length < 5) continue;
-        const [, id, i, n] = p, body = p.slice(4).join('|');
-        if (!set || set.id !== id) { set = { id, n: +n }; Object.keys(got).forEach(k => delete got[k]); }
-        got[i] = body;
+        const p = String(raw).split('|');
+        if (p[0] === LINK_TAG && p.length >= 5) {            // codes from a phone still on Ver28 to Ver33
+          const [, id, i, k] = p; if (!old || old.id !== id) old = { id, n: +k, got: {} }; old.got[i] = p.slice(4).join('|'); continue;
+        }
+        if (p[0] !== LINK_TAG2 || p.length < 6) continue;
+        const [, id, part, i, k] = p;
+        if (!set || set.id !== id) { set = { id }; got.a = {}; got.b = {}; packA = null; needB = null; }
+        n[part] = +k; got[part][i] = p.slice(5).join('|');
       }
     } catch (e) {}
+    if (old && Object.keys(old.got).length === old.n) { let body = ''; for (let j = 1; j <= old.n; j++) body += old.got[j]; busy = false; finish(() => linkTake(body)); return; }
+    if (set) {
+      const ka = Object.keys(got.a).length, kb = Object.keys(got.b).length;
+      if (n.a && ka === n.a && !packA) {
+        try { let body = ''; for (let j = 1; j <= n.a; j++) body += got.a[j]; packA = await linkUnpack(body); needB = !haveScript(packA.p); }
+        catch (e) { got.a = {}; }                             // a bad read: collect them again
+      }
+      const need = n.a + (needB === false ? 0 : n.b), have = ka + (needB === false ? 0 : kb);
+      say.textContent = 'Read ' + have + ' of ' + (need || '?') + (needB === false ? ' (this phone already has the script)' : ''); $('lk-got').style.width = (need ? 100 * have / need : 0) + '%';
+      if (packA && needB === false) { busy = false; finish(() => linkFinish(packA)); return; }
+      if (packA && needB && n.b && kb === n.b) {
+        let body = ''; for (let j = 1; j <= n.b; j++) body += got.b[j];
+        try { packA.p.b = await linkUnpack(body); busy = false; finish(() => linkFinish(packA)); return; } catch (e) { got.b = {}; }
+      }
+    } else if (old) { const k = Object.keys(old.got).length; say.textContent = 'Read ' + k + ' of ' + old.n; $('lk-got').style.width = (100 * k / old.n) + '%'; }
     busy = false;
-    if (!set) return;
-    const k = Object.keys(got).length;
-    say.textContent = 'Read ' + k + ' of ' + set.n; $('lk-got').style.width = (100 * k / set.n) + '%';
-    if (k === set.n) {
-      linkStop(); try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
-      let body = ''; for (let j = 1; j <= set.n; j++) body += got[j];
-      linkTake(body);
-    }
   };
   linkLoop = requestAnimationFrame(tick);
 }
@@ -144,6 +166,9 @@ async function linkTake(body) {          // a full set has been read: bring it i
   let pack;
   try { pack = await linkUnpack(body); }
   catch (e) { panel('<h3>LINK</h3><p>' + 'The codes did not read cleanly. Try again, holding the phones a little further apart. If it keeps happening, check for updates on both phones.' + '</p>'); return; }
+  linkFinish(pack);
+}
+function linkFinish(pack) {
   const r = linkMerge(pack);
   panel('<h3>LINK: done</h3><p><b>' + esc(pack.p.name) + '</b></p><p>' + r.join('<br>') + '</p>', [{ label: 'OK', cls: 'accent' }]);
 }
@@ -153,13 +178,14 @@ function linkMerge(pack) {
   if (P) { commit && commit(); saveNow(); }
   const said = [], inP = pack.p, inS = pack.s;
   let p = ls.json(PK(inP.id), null);
-  const blocks = inP.b.map(([t, x, id]) => ({ t, x, id }));
+  const blocks = inP.b ? inP.b.map(([t, x, id]) => ({ t, x, id })) : null;
+  if (!p && !blocks) { said.push('The script did not come across. Try again.'); return said; }
   if (!p) {                              // new to this phone: the script arrives as it is
     p = { id: inP.id, name: inP.name, title: inP.title, author: inP.author, draft: '', contact: '', blocks, updated: Date.now(), scriptAt: inP.at, scriptHash: hashStr(JSON.stringify(inP.b)), shooting: true };
     index.list.unshift({ id: p.id, name: p.name, updated: p.updated }); said.push('Script loaded.');
   } else {
     const mine = scriptStamp(p);         // if this copy was edited since it was last stamped, that counts as now
-    if (inP.at > mine && JSON.stringify(scriptOf(p)) !== JSON.stringify(inP.b)) {
+    if (blocks && inP.at > mine && JSON.stringify(scriptOf(p)) !== JSON.stringify(inP.b)) {
       p.blocks = blocks; p.scriptAt = inP.at; p.scriptHash = hashStr(JSON.stringify(inP.b)); p.name = inP.name; said.push('Script updated to the newer copy.');
     } else said.push('Script already up to date on this phone.');
   }

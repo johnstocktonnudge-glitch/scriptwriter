@@ -3,7 +3,7 @@
    A new version is downloaded in the background as a whole; the saved copy is only
    replaced once the download has fully succeeded. Bump CACHE together with APP_VER
    in app.js every release. */
-const CACHE = 'scriptwriter-v33';
+const CACHE = 'scriptwriter-v34';
 // the timecode reader is big (about 11 MB), so it sits in its own store that updates do not throw away
 const OCR = 'scriptwriter-ocr-1';
 const OCR_FILES = ['ocr/tesseract.min.js', 'ocr/worker.min.js', 'ocr/tesseract-core-lstm.wasm.js', 'ocr/tesseract-core-simd-lstm.wasm.js', 'ocr/eng.traineddata.gz'];
