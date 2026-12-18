@@ -14,12 +14,9 @@ let linkCam = null, linkLoop = null, linkShow = null, linkLock = null;
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
 const toB64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function squash(text, back) {      // deflate where the browser can; plain otherwise
-  const kind = back ? 'DecompressionStream' : 'CompressionStream';
-  if (!window[kind]) return null;
-  const st = new Blob([text]).stream().pipeThrough(new window[kind]('deflate-raw'));
-  return new Uint8Array(await new Response(st).arrayBuffer());
-}
+// packing and unpacking use fflate.js, which comes with the app, so older phones work too
+const squash = async text => (await loadLib('fflate.js', 'fflate')).deflateSync(new TextEncoder().encode(text), { level: 9 });
+const unsquash = async u8 => (await loadLib('fflate.js', 'fflate')).inflateSync(u8);
 function loadLib(src, name) {            // the QR code files only load when LINK is used
   if (window[name]) return Promise.resolve(window[name]);
   return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = () => ok(window[name]); s.onerror = no; document.head.appendChild(s); });
@@ -128,14 +125,12 @@ function linkRead(read, v) {             // collect the codes, in any order, unt
 async function linkUnpack(body) {
   const raw = fromB64(body.slice(1));
   if (body[0] === 'u') return JSON.parse(new TextDecoder().decode(raw));
-  const out = await squash(new Blob([raw]), true);
-  if (!out) throw new Error('old');
-  return JSON.parse(new TextDecoder().decode(out));
+  return JSON.parse(new TextDecoder().decode(await unsquash(raw)));
 }
 async function linkTake(body) {          // a full set has been read: bring it in
   let pack;
   try { pack = await linkUnpack(body); }
-  catch (e) { panel('<h3>LINK</h3><p>' + (e.message === 'old' ? 'This phone is too old to unpack the codes. Update its software, then try again.' : 'The codes did not read cleanly. Try again, holding the phones a little further apart.') + '</p>'); return; }
+  catch (e) { panel('<h3>LINK</h3><p>' + 'The codes did not read cleanly. Try again, holding the phones a little further apart. If it keeps happening, check for updates on both phones.' + '</p>'); return; }
   const r = linkMerge(pack);
   panel('<h3>LINK: done</h3><p><b>' + esc(pack.p.name) + '</b></p><p>' + r.join('<br>') + '</p>', [{ label: 'OK', cls: 'accent' }]);
 }

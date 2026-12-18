@@ -3,8 +3,8 @@
    A new version is downloaded in the background as a whole; the saved copy is only
    replaced once the download has fully succeeded. Bump CACHE together with APP_VER
    in app.js every release. */
-const CACHE = 'scriptwriter-v28';
-const FILES = ['./', 'index.html', 'style.css', 'shoot.css', 'app.js', 'shoot.js', 'sync.js', 'qrcode.js', 'jsQR.js', 'words.js', 'pdf.js', 'pdf.worker.js', 'manifest.webmanifest',
+const CACHE = 'scriptwriter-v29';
+const FILES = ['./', 'index.html', 'style.css', 'shoot.css', 'app.js', 'shoot.js', 'sync.js', 'qrcode.js', 'jsQR.js', 'fflate.js', 'words.js', 'pdf.js', 'pdf.worker.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

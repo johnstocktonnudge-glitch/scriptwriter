@@ -2,6 +2,8 @@ Third-party code in ScriptWriter
 
 qrcode.js - QR Code Generator for JavaScript, Copyright (c) 2009 Kazuhiko Arase. MIT licence (see the top of qrcode.js).
 
+fflate.js - fflate 0.8.2, Copyright (c) 2023 Arjun Barrett. MIT licence.
+
 jsQR.js - jsQR 1.4.0, Copyright 2017 Cosmo Wolfe. Apache License 2.0, full text below.
 
                                  Apache License
