@@ -134,3 +134,6 @@ body.shoot #panel-box:has(.tkhead) #panel-buttons .pill { min-height: 46px; padd
 .chips.who button.on { background: #5d9cff; border-color: #fff; color: #08131f; }
 .chips button.mine { border-color: #666; }
 .chips button.add { background: none; border: 2px dashed #777; color: #ccc; }
+
+/* 2-SHOT: a close double line */
+.tk line.two { stroke-width: 3; } .tk line.two.off { stroke-width: 2.6; }

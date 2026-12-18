@@ -22,7 +22,11 @@
          take = the take it was tagged to with the red button (kind line)
    fps:  frame rate the timecode runs at (24 unless you change it; fpsSet: you changed it) */
 'use strict';
-const NOTE_CHIPS = ['Boom in shot', 'Sound problem', 'Focus soft', 'Camera problem', 'Line changed', 'Stopped early', 'Wild track', 'ADR'];   // edit to suit
+// the quick buttons a script starts with, after its character names. Each script keeps its own list: + Add a button, or hold one to remove it
+const NOTE_CHIPS = ['CU', 'MID', 'WIDE', '2-SHOT', 'BAG', 'DRONE', 'POCKET-4', 'ESTABLISHING', 'Wild track', 'ADR',
+  'Boom in shot', 'Sound problem', 'Focus soft', 'Camera problem', 'Line changed', 'Stopped early'];
+const SHOTS = ['CU', 'MID', 'WIDE', '2-SHOT', 'BAG', 'DRONE', 'POCKET-4', 'ESTABLISHING'];   // kept by SAME AGAIN, as the camera has not moved
+const hasChip = (t, c) => (t.note || '').split('; ').includes(c);
 const TC_KINDS = { start: 'Start of day', break: 'Dinner / break', back: 'Back from break', end: 'End of day' };
 const FPS = ['23.976', '24', '25', '29.97', '30', '50'];
 const FPS_DEFAULT = '24';
@@ -178,13 +182,14 @@ function drawShoot() {
     drawn.push(o);
   });
   let h = '';
-  const bar = (cls, x, s) => '<g class="tk ' + cls + '">' + s.map((q, k) => '<line' + (q.off ? ' class="off"' : '') + ' x1="' + x + '" x2="' + x + '" y1="' + q.a + '" y2="' + Math.max(q.z, q.a + 4) + '"/>' +
+  const rail = (x, q, two) => (two ? [x - 3, x + 3] : [x]).map(v => '<line class="' + (q.off ? 'off' : '') + (two ? ' two' : '') + '" x1="' + v + '" x2="' + v + '" y1="' + q.a + '" y2="' + Math.max(q.z, q.a + 4) + '"/>').join('');
+  const bar = (cls, x, s, two) => '<g class="tk ' + cls + '">' + s.map((q, k) => rail(x, q, two) +
     (k === s.length - 1 ? '<line class="cap" x1="' + (x - 7) + '" x2="' + (x + 7) + '" y1="' + q.z + '" y2="' + q.z + '"/>' : '')).join('');
   const mine = openTake && drawn.find(o => o.t === openTake);
   drawn.forEach(o => {
     if (pull && o === mine) { h += bar('pre', o.x, [{ a: pull[0], z: pull[1] }]) + '</g>'; return; }
-    const tag = /(^|; )Wild track(;|$)/.test(o.t.note || '') ? ' wt' : /(^|; )ADR(;|$)/.test(o.t.note || '') ? ' adr' : '';
-    h += bar((o.t.r || 'open') + tag, o.x, o.s) + '<circle cx="' + o.x + '" cy="' + (o.a - 6) + '" r="10.5"/><text x="' + o.x + '" y="' + (o.a - 1.5) + '">' + num(o.t) + '</text></g>';
+    const tag = hasChip(o.t, 'Wild track') ? ' wt' : hasChip(o.t, 'ADR') ? ' adr' : '';
+    h += bar((o.t.r || 'open') + tag, o.x, o.s, hasChip(o.t, '2-SHOT')) + '<circle cx="' + o.x + '" cy="' + (o.a - 6) + '" r="10.5"/><text x="' + o.x + '" y="' + (o.a - 1.5) + '">' + num(o.t) + '</text></g>';
   });
   if (stroke && stroke.moved && !stroke.grab) h += bar('pre', stroke.x, [{ a: Math.min(stroke.y1, stroke.y2), z: Math.max(stroke.y1, stroke.y2) }]) + '</g>';
   sv.setAttribute('width', page.clientWidth); sv.setAttribute('height', page.scrollHeight);
@@ -414,7 +419,7 @@ function rate(t, r) {
 function sameAgain(l) {
   const m = indexMap(), idx = idxOfTake(l, m);
   if (!idx.length) { toast('Those lines are no longer in the script. Draw a new line.', 3000); return; }
-  addTake({ ids: l.ids.slice(), f1: l.f1, f2: l.f2, x: l.x, said: wordsOf(idx), again: true, who: (l.who || []).slice() }, Date.now());
+  addTake({ ids: l.ids.slice(), f1: l.f1, f2: l.f2, x: l.x, said: wordsOf(idx), again: true, who: (l.who || []).slice(), note: (l.note || '').split('; ').filter(c => SHOTS.includes(c)).join('; ') }, Date.now());
 }
 function rubOut(t) {
   SH().takes = SH().takes.filter(x => x !== t); bits = []; fixing = null;
@@ -424,12 +429,18 @@ function rubOut(t) {
 }
 
 /* ---------- one take: when it was logged, change it, add a note ---------- */
-const myChips = () => (Array.isArray(ui.quick) ? ui.quick : []).filter(x => x && !NOTE_CHIPS.includes(x));   // the user's own quick buttons, on this device
+const oldChips = () => (Array.isArray(ui.quick) ? ui.quick : []).filter(x => x && !NOTE_CHIPS.includes(x));   // buttons made in Ver24-26, kept on the device
+const myChips = () => Array.isArray(SH().quick) ? SH().quick : NOTE_CHIPS.concat(oldChips());                    // this script's buttons
+function castList() {                    // every character in this script, in the order they first speak
+  const out = []; P.blocks.forEach(b => { if (b.t === 'char' && b.x.trim()) { const n = baseName(b.x); if (n && !out.includes(n)) out.push(n); } });
+  return out;
+}
 function takeSheet(t) {
   const notes = () => t.note ? t.note.split('; ') : [];
   const all = NOTE_CHIPS.concat(myChips());
+  (t.who || []).forEach(w => { if (!castList().includes(w)) t.who = t.who.filter(x => x !== w); });     // a name no longer in the script
   const free = notes().filter(x => !all.includes(x)).join('; ');
-  const cast = []; idxOfTake(t, indexMap()).forEach(i => { const s = speakerOf(i); if (s && !cast.includes(s)) cast.push(s); });
+  const cast = castList();
   const d = new Date(t.t), tc = tcFor(t.t);
   panel('<div class="tkhead"><h3>Take ' + num(t) + '</h3><div class="when"><b>' + esc(clock(t.t, true)) + '</b><small>' + esc(dayOf(t.t)) + '</small></div></div>' +
     '<div class="tkwhat"><span>' + esc(describe(t)) + '</span><button id="tk-fix">Edit the line</button></div><div>' + (tc ? '<div class="tctag">Timecode <b>' + esc(tc) + '</b></div>' : '') + '</div>' +
@@ -438,8 +449,7 @@ function takeSheet(t) {
     '<button id="tk-tc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5a2 2 0 0 1 2-2h2.5L9 4h6l1.5 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.8"/></svg><span></span></button></div>' +
     '<div id="tk-hint"></div><textarea id="tk-note" rows="2" aria-label="Anything else" placeholder="Anything else">' + esc(free) + '</textarea>' +
     (cast.length ? '<div class="chips who"><span>On</span>' + cast.map(w => '<button data-w="' + esc(w) + '">' + esc(w) + '</button>').join('') + '</div>' : '') +
-    '<div class="chips notes">' + NOTE_CHIPS.map(c => '<button data-c="' + esc(c) + '">' + esc(c) + '</button>').join('') +
-    myChips().map(c => '<button class="mine" data-c="' + esc(c) + '">' + esc(c) + '</button>').join('') + '<button class="add" id="tk-add">+ Add a button</button></div>' +
+    '<div class="chips notes">' + myChips().map(c => '<button class="mine" data-c="' + esc(c) + '">' + esc(c) + '</button>').join('') + '<button class="add" id="tk-add">+ Add a button</button></div>' +
     '<details><summary>Logged late? Change the time</summary><input id="tk-time" aria-label="Time it was shot" type="time" step="1" value="' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':') + '"></details>',
     [{ label: 'Rub out', cls: 'danger', fn: () => { micOff(); ask('Rub out take ' + num(t) + '?', 'Rub out', () => rubOut(t)); return false; } },
      { label: 'Done', cls: 'light', fn: () => {
@@ -469,7 +479,7 @@ function takeSheet(t) {
   chips.filter(b => b.classList.contains('mine')).forEach(b => {
     let hold = null, held = false;
     b.addEventListener('pointerdown', () => { held = false; hold = setTimeout(() => { held = true; keep(); micOff();
-      ask('Remove the "' + b.dataset.c + '" button? Takes already marked with it keep their note.', 'Remove', () => { ui.quick = myChips().filter(x => x !== b.dataset.c); saveUI(); setTimeout(() => takeSheet(t), 0); }); }, 600); });
+      ask('Remove the "' + b.dataset.c + '" button? Takes already marked with it keep their note.', 'Remove', () => { SH().quick = myChips().filter(x => x !== b.dataset.c); saveNow(); setTimeout(() => takeSheet(t), 0); }); }, 600); });
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(n => b.addEventListener(n, () => clearTimeout(hold)));
     b.addEventListener('click', e => { if (held) { e.stopImmediatePropagation(); held = false; } }, true);
     b.addEventListener('contextmenu', e => e.preventDefault());
@@ -488,13 +498,13 @@ function takeSheet(t) {
   micFor(box, $('tk-mic'), $('tk-hint'), keep);
 }
 
-function addChip(t) {                    // a new quick button, kept on this device for every script
+function addChip(t) {                    // a new quick button, kept with this script
   panel('<h3>New quick button</h3><label for="qb-in">What should it say?</label><input id="qb-in" maxlength="30" autocomplete="off" placeholder="e.g. Plane overhead">',
     [{ label: 'Cancel', cls: '', fn: () => { setTimeout(() => takeSheet(t), 0); } },
      { label: 'Add', cls: 'accent', fn: () => {
        const v = $('qb-in').value.replace(/;/g, ',').replace(/\s+/g, ' ').trim();
        if (!v) { toast('Type the words for the button first.'); return false; }
-       if (!NOTE_CHIPS.concat(myChips()).some(x => x.toLowerCase() === v.toLowerCase())) { ui.quick = myChips().concat([v]); saveUI(); }
+       if (!myChips().some(x => x.toLowerCase() === v.toLowerCase())) { SH().quick = myChips().concat([v]); saveNow(); }
        setTimeout(() => takeSheet(t), 0);
      } }]);
   setTimeout(() => $('qb-in') && $('qb-in').focus(), 50);
