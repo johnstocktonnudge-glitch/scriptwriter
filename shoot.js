@@ -17,6 +17,7 @@
      said  the words it covered at the time
      again made with SAME AGAIN (its time is when GOOD or NO GOOD was tapped)
      moved the time was typed in by hand
+     who   who the take is on, e.g. ['DOREEN']: the line is solid through their speeches and dashed through everyone else's
    tc: [{ id, kind, at, tc, take }]  timecode readings: kind start / break / back / end / line, at = clock time, tc = 8 digits,
          take = the take it was tagged to with the red button (kind line)
    fps:  frame rate the timecode runs at (24 unless you change it; fpsSet: you changed it) */
@@ -120,14 +121,22 @@ function describe(t) {
 }
 
 /* ---------- drawing the lines ---------- */
-function segments(t, m) {                // the line, split where new words have been written in since
+function speakerOf(i) {                  // whose speech a script line is part of ('' for action, scene headings ...)
+  if (!/^(char|dial|paren)$/.test(P.blocks[i].t)) return '';
+  for (let k = i; k >= 0; k--) if (P.blocks[k].t === 'char' && P.blocks[k].x.trim()) return baseName(P.blocks[k].x);
+  return '';
+}
+const offCam = (t, i) => { if (!t.who || !t.who.length) return false; const s = speakerOf(i); return !!s && !t.who.includes(s); };
+function segments(t, m) {                // the line, split where new words have been written in since, and where it goes off camera
   const idx = idxOfTake(t, m), out = [];
   if (!idx.length) return out;
   idx.forEach(i => {
-    const top = els[i].offsetTop, h = els[i].offsetHeight, id = P.blocks[i].id;
+    const top = els[i].offsetTop, h = els[i].offsetHeight, id = P.blocks[i].id, off = offCam(t, i);
     const a = top + (id === t.ids[0] ? t.f1 * h : 0), z = top + (id === t.ids[t.ids.length - 1] ? t.f2 * h : h);
-    const l = out[out.length - 1];
-    if (l && !P.blocks.slice(l.i + 1, i).some(b => b.x.trim())) { l.z = z; l.i = i; } else out.push({ a, z, i });
+    const l = out[out.length - 1], touching = l && !P.blocks.slice(l.i + 1, i).some(b => b.x.trim());
+    if (touching && l.off === off) { l.z = z; l.i = i; }
+    else if (touching) out.push({ a: l.z, z, i, off, join: true });     // carries straight on, solid to dashed or back
+    else out.push({ a, z, i, off });
   });
   return out;
 }
@@ -169,7 +178,7 @@ function drawShoot() {
     drawn.push(o);
   });
   let h = '';
-  const bar = (cls, x, s) => '<g class="tk ' + cls + '">' + s.map((q, k) => '<line x1="' + x + '" x2="' + x + '" y1="' + q.a + '" y2="' + Math.max(q.z, q.a + 4) + '"/>' +
+  const bar = (cls, x, s) => '<g class="tk ' + cls + '">' + s.map((q, k) => '<line' + (q.off ? ' class="off"' : '') + ' x1="' + x + '" x2="' + x + '" y1="' + q.a + '" y2="' + Math.max(q.z, q.a + 4) + '"/>' +
     (k === s.length - 1 ? '<line class="cap" x1="' + (x - 7) + '" x2="' + (x + 7) + '" y1="' + q.z + '" y2="' + q.z + '"/>' : '')).join('');
   const mine = openTake && drawn.find(o => o.t === openTake);
   drawn.forEach(o => {
@@ -186,7 +195,7 @@ function drawShoot() {
     kTop.style.top = (pull ? pull[0] : mine.a) - 6 + 'px'; kEnd.style.top = (pull ? pull[1] : mine.z) + 14 + 'px';
   }
   // speeches with a good take
-  const good = new Set(); takes.forEach(t => { if (t.r === 'good') t.ids.forEach(id => good.add(id)); });
+  const good = new Set(); takes.forEach(t => { if (t.r === 'good') idxOfTake(t, m).forEach(i => { if (!offCam(t, i)) good.add(P.blocks[i].id); }); });
   let cue = -1, n = 0, got = 0;
   const ok = {};
   P.blocks.forEach((b, i) => {
@@ -404,7 +413,7 @@ function rate(t, r) {
 function sameAgain(l) {
   const m = indexMap(), idx = idxOfTake(l, m);
   if (!idx.length) { toast('Those lines are no longer in the script. Draw a new line.', 3000); return; }
-  addTake({ ids: l.ids.slice(), f1: l.f1, f2: l.f2, x: l.x, said: wordsOf(idx), again: true }, Date.now());
+  addTake({ ids: l.ids.slice(), f1: l.f1, f2: l.f2, x: l.x, said: wordsOf(idx), again: true, who: (l.who || []).slice() }, Date.now());
 }
 function rubOut(t) {
   SH().takes = SH().takes.filter(x => x !== t); bits = []; fixing = null;
@@ -414,9 +423,12 @@ function rubOut(t) {
 }
 
 /* ---------- one take: when it was logged, change it, add a note ---------- */
+const myChips = () => (Array.isArray(ui.quick) ? ui.quick : []).filter(x => x && !NOTE_CHIPS.includes(x));   // the user's own quick buttons, on this device
 function takeSheet(t) {
   const notes = () => t.note ? t.note.split('; ') : [];
-  const free = notes().filter(x => !NOTE_CHIPS.includes(x)).join('; ');
+  const all = NOTE_CHIPS.concat(myChips());
+  const free = notes().filter(x => !all.includes(x)).join('; ');
+  const cast = []; idxOfTake(t, indexMap()).forEach(i => { const s = speakerOf(i); if (s && !cast.includes(s)) cast.push(s); });
   const d = new Date(t.t), tc = tcFor(t.t);
   panel('<div class="tkhead"><h3>Take ' + num(t) + '</h3><div class="when"><b>' + esc(clock(t.t, true)) + '</b><small>' + esc(dayOf(t.t)) + '</small></div></div>' +
     '<div class="tkwhat"><span>' + esc(describe(t)) + '</span><button id="tk-fix">Edit the line</button></div><div>' + (tc ? '<div class="tctag">Timecode <b>' + esc(tc) + '</b></div>' : '') + '</div>' +
@@ -424,7 +436,9 @@ function takeSheet(t) {
     '<div class="say"><button id="tk-mic" aria-label="Speak a note" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22M8.5 22h7"/></svg><span>SPEAK</span></button>' +
     '<button id="tk-tc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5a2 2 0 0 1 2-2h2.5L9 4h6l1.5 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.8"/></svg><span></span></button></div>' +
     '<div id="tk-hint"></div><textarea id="tk-note" rows="2" aria-label="Anything else" placeholder="Anything else">' + esc(free) + '</textarea>' +
-    '<div class="chips">' + NOTE_CHIPS.map(c => '<button data-c="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' +
+    (cast.length ? '<div class="chips who"><span>On</span>' + cast.map(w => '<button data-w="' + esc(w) + '">' + esc(w) + '</button>').join('') + '</div>' : '') +
+    '<div class="chips notes">' + NOTE_CHIPS.map(c => '<button data-c="' + esc(c) + '">' + esc(c) + '</button>').join('') +
+    myChips().map(c => '<button class="mine" data-c="' + esc(c) + '">' + esc(c) + '</button>').join('') + '<button class="add" id="tk-add">+ Add a button</button></div>' +
     '<details><summary>Logged late? Change the time</summary><input id="tk-time" aria-label="Time it was shot" type="time" step="1" value="' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':') + '"></details>',
     [{ label: 'Rub out', cls: 'danger', fn: () => { micOff(); ask('Rub out take ' + num(t) + '?', 'Rub out', () => rubOut(t)); return false; } },
      { label: 'Done', cls: 'light', fn: () => {
@@ -436,7 +450,7 @@ function takeSheet(t) {
        }
        drawShoot(); paintBar();
      } }]);
-  const rs = [...document.querySelectorAll('#panel-body .two button')], chips = [...document.querySelectorAll('#panel-body .chips button')], box = $('tk-note');
+  const rs = [...document.querySelectorAll('#panel-body .two button')], chips = [...document.querySelectorAll('#panel-body .chips button[data-c]')], box = $('tk-note');
   const keep = () => {                   // the note saves as it changes, so nothing is lost if the panel goes away
     const other = box.value.replace(/\s+/g, ' ').trim();
     t.note = chips.filter(b => b.classList.contains('on')).map(b => b.dataset.c).concat(other ? [other] : []).join('; '); saveNow();
@@ -445,6 +459,20 @@ function takeSheet(t) {
   rs.forEach(b => b.onclick = () => { rate(t, b.dataset.r); pr(); }); pr();
   chips.forEach(b => { b.classList.toggle('on', notes().includes(b.dataset.c)); b.onclick = () => { b.classList.toggle('on'); keep(); drawShoot(); }; });
   box.oninput = keep;
+  // who the take is on: one name at a time. Tap it again for both or all of them
+  const ws = [...document.querySelectorAll('#panel-body .who button')];
+  const pw = () => ws.forEach(b => b.classList.toggle('on', (t.who || []).includes(b.dataset.w)));
+  ws.forEach(b => b.onclick = () => { t.who = (t.who || []).includes(b.dataset.w) ? [] : [b.dataset.w]; saveNow(); pw(); drawShoot(); }); pw();
+  // your own buttons: + Add a button makes one; press and hold one to remove it
+  $('tk-add').onclick = () => { keep(); micOff(); addChip(t); };
+  chips.filter(b => b.classList.contains('mine')).forEach(b => {
+    let hold = null, held = false;
+    b.addEventListener('pointerdown', () => { held = false; hold = setTimeout(() => { held = true; keep(); micOff();
+      ask('Remove the "' + b.dataset.c + '" button? Takes already marked with it keep their note.', 'Remove', () => { ui.quick = myChips().filter(x => x !== b.dataset.c); saveUI(); setTimeout(() => takeSheet(t), 0); }); }, 600); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(n => b.addEventListener(n, () => clearTimeout(hold)));
+    b.addEventListener('click', e => { if (held) { e.stopImmediatePropagation(); held = false; } }, true);
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  });
   $('tk-fix').onclick = () => { keep(); micOff(); $('panel').hidden = true; fixLine(t); };
   // the red button: a photo of the timecode, tagged to this take. Once tagged, it shows the numbers and opens them
   const tag = SH().tc.find(x => x.take === t.n), tb = $('tk-tc');
@@ -457,6 +485,18 @@ function takeSheet(t) {
     else tcAdd('line', Date.now(), null, t.n);                                        // laptop: type the numbers, timed from this click
   };
   micFor(box, $('tk-mic'), $('tk-hint'), keep);
+}
+
+function addChip(t) {                    // a new quick button, kept on this device for every script
+  panel('<h3>New quick button</h3><label for="qb-in">What should it say?</label><input id="qb-in" maxlength="30" autocomplete="off" placeholder="e.g. Plane overhead">',
+    [{ label: 'Cancel', cls: '', fn: () => { setTimeout(() => takeSheet(t), 0); } },
+     { label: 'Add', cls: 'accent', fn: () => {
+       const v = $('qb-in').value.replace(/;/g, ',').replace(/\s+/g, ' ').trim();
+       if (!v) { toast('Type the words for the button first.'); return false; }
+       if (!NOTE_CHIPS.concat(myChips()).some(x => x.toLowerCase() === v.toLowerCase())) { ui.quick = myChips().concat([v]); saveUI(); }
+       setTimeout(() => takeSheet(t), 0);
+     } }]);
+  setTimeout(() => $('qb-in') && $('qb-in').focus(), 50);
 }
 
 /* ---------- the mic: speech goes into the note box as words ----------
@@ -630,7 +670,7 @@ function shootCsv() {
   const n = numbers(), m = indexMap(), l = SH().takes.slice().sort((a, b) => a.t - b.t);
   // a cell that starts with = + - @ could be run as a sum by a spreadsheet
   const cell = v => { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const rows = [['Take', 'Result', 'Date', 'Clock time', 'Timecode', 'Scene', 'Scene heading', 'Speeches', 'Characters', 'Words', 'Note', 'Check']];
+  const rows = [['Take', 'Result', 'Date', 'Clock time', 'Timecode', 'Scene', 'Scene heading', 'Speeches', 'Characters', 'Words', 'Note', 'Check', 'On']];
   l.forEach((t, k) => {
     const idx = idxOfTake(t, m), sc = idx.length ? sceneOf(idx[0]) : -1, who = [];
     idx.forEach(i => { let c = i; while (c >= 0 && P.blocks[c].t !== 'char') c--; if (/^(char|dial|paren)$/.test(P.blocks[i].t) && c >= 0) { const w = baseName(P.blocks[c].x); if (!who.includes(w)) who.push(w); } });
@@ -640,7 +680,7 @@ function shootCsv() {
     const tc = tcFor(t.t); if (!tc) chk.push('No timecode');
     if (!t.r) chk.push('Not marked good or no good');
     rows.push([num(t), t.r ? RES[t.r] : '', d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), clock(t.t, true), tc,
-      sc >= 0 ? n[sc] : '', sc >= 0 ? P.blocks[sc].x.toUpperCase() : '', speechList(idx).replace(/-/g, ' to '), who.join(', '), t.said, t.note, chk.join('; ')]);
+      sc >= 0 ? n[sc] : '', sc >= 0 ? P.blocks[sc].x.toUpperCase() : '', speechList(idx).replace(/-/g, ' to '), who.join(', '), t.said, t.note, chk.join('; '), (t.who || []).join(', ')]);
   });
   return '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }

@@ -126,3 +126,11 @@ body.shoot #panel-box:has(.tkhead) #panel-buttons .pill { min-height: 46px; padd
 .tk.wt line { stroke: #ff5fb8; stroke-opacity: .95; } .tk.adr line { stroke: #ff8a00; stroke-opacity: .95; }
 .chips button.on[data-c="Wild track"] { background: #ff5fb8; color: #111; } .chips button.on[data-c="ADR"] { background: #ff8a00; color: #111; }
 .chips button { -webkit-tap-highlight-color: transparent; }
+
+/* who a take is on: solid through their speeches, dashed through the others' */
+.tk line.off, .tk.ng line.off { stroke-dasharray: 9 7; stroke-width: 3.5; stroke-linecap: butt; }
+.chips.who { align-items: center; } .chips.who span { font: 700 13px system-ui, sans-serif; color: #bbb; letter-spacing: .06em; text-transform: uppercase; margin-right: 2px; }
+.chips.who button { background: #2f3a4d; border-color: #5d78a6; font-weight: 800; letter-spacing: .03em; }
+.chips.who button.on { background: #5d9cff; border-color: #fff; color: #08131f; }
+.chips button.mine { border-color: #666; }
+.chips button.add { background: none; border: 2px dashed #777; color: #ccc; }

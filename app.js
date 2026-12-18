@@ -1,7 +1,7 @@
 /* ScriptWriter - a simple screenplay writer with live dialogue and scene numbers.
    Plain code, no outside libraries. Everything is saved on this device as you type. */
 'use strict';
-const APP_VER = 'Ver23';            // bump with CACHE in sw.js every release
+const APP_VER = 'Ver24';            // bump with CACHE in sw.js every release
 const APP_NAME = 'ScriptWriter';
 const TRYOUT = false;               // true only for a private tryout page inside Claude: no PDF printing or updates there
 const $ = id => document.getElementById(id);
@@ -1378,6 +1378,8 @@ const HOW = `SHOOT (logging takes on set)
 - Drawn it wrong? Rub out. Tap any line to see when it was logged, change it, or add a note. SPEAK turns what you say into the note. It uses the browser's own speech recognition, which needs signal on most phones and may send the sound to Google, Microsoft or Apple to turn it into words.
 - A speech number turns green when a GOOD take covers the whole speech.
 - TIMECODE, the red button on a line: photographs the timecode and tags it to that take. Type the numbers in later by tapping it again.
+- On a two-person scene, tap a line and tap a name (e.g. DOREEN): the line stays solid through her speeches and turns dashed through the others'. SAME AGAIN keeps the name; tap another to swap.
+- + Add a button makes your own quick button. Press and hold one of yours to remove it.
 - Wild track or ADR: draw a line through the part of the script it's for, tap the line and tap Wild track or ADR, so it can be found later. Wild track lines turn pink, ADR lines orange.
 - ... > Timecode: photograph the timecode each time the kit is switched on, and type the numbers in later. Every line then gets its timecode.
 - ... > Save the shoot log makes the file used to find the clips in Resolve.
