@@ -39,7 +39,7 @@ async function linkFrames() {
   commit && commit();
   const s = SH(), at = scriptStamp(P), b = scriptOf(P); saveNow();
   const a = { v: 2, p: { id: P.id, name: P.name, title: P.title || '', author: P.author || '', at, h: hashStr(JSON.stringify(b)) },
-    s: { takes: s.takes, tc: s.tc.map(x => { const y = Object.assign({}, x, { pic: false, from: x.pic ? 1 : 0 }); delete y.guess; delete y.reading; delete y.unsure; return y; }), gone: s.gone || [], fps: s.fps, fpsSet: !!s.fpsSet, quick: s.quick } };
+    s: { takes: s.takes, tc: s.tc.map(x => { const y = Object.assign({}, x, { pic: false, from: x.pic ? 1 : 0 }); delete y.guess; delete y.reading; delete y.unsure; return y; }), notes: s.notes || [], gone: s.gone || [], fps: s.fps, fpsSet: !!s.fpsSet, quick: s.quick } };
   const id = Math.random().toString(36).slice(2, 6), A = cut(await packBody(a), 'a', id), B = cut(await packBody(b), 'b', id), out = [];
   for (let k = 0; k < B.length; k += 3) out.push(...A, ...B.slice(k, k + 3));
   return { frames: out, codes: A.length + B.length };
@@ -211,6 +211,14 @@ function linkMerge(pack) {
     else if ((o.ed || 0) > (m.ed || 0)) { const keepN = m.n; Object.assign(m, o, { n: keepN, no: o.no || o.n }); changed++; }
   });
   const before = s.takes.length; s.takes = s.takes.filter(t => !gone.has(t.id)); removed = before - s.takes.length;
+  // Time Notes: matched by their own id, newest copy wins, deleted ones go from both phones
+  let notes = 0; s.notes = s.notes || [];
+  (inS.notes || []).forEach(o => {
+    if (gone.has(o.id)) return;
+    const m = s.notes.find(q => q.id === o.id);
+    if (!m) { s.notes.push(Object.assign({}, o)); notes++; } else if ((o.ed || 0) > (m.ed || 0)) { Object.assign(m, o); notes++; }
+  });
+  const had = s.notes.length; s.notes = s.notes.filter(q => !gone.has(q.id)); notes += had - s.notes.length;
   s.gone = [...gone].slice(-1000);
   theirTc.forEach(x => {
     if (gone.has(x.id)) return;
@@ -227,6 +235,7 @@ function linkMerge(pack) {
   if (changed) said.push(changed + (changed === 1 ? ' take' : ' takes') + ' brought up to date.');
   if (removed) said.push(removed + (removed === 1 ? ' take' : ' takes') + ' rubbed out on the other phone, so removed here too.');
   if (!added && !changed && !removed) said.push('No new takes.');
+  if (notes) said.push(notes + (notes === 1 ? ' Time Note' : ' Time Notes') + ' brought up to date.');
   if (inS.tc.some(x => x.from)) said.push('Timecode photos stay on the other phone. Their typed numbers came across.');
   ls.set(PK(p.id), JSON.stringify(p));
   const e = index.list.find(x => x.id === p.id); if (e) { e.name = p.name; e.updated = Date.now(); }

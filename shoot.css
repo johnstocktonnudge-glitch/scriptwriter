@@ -135,6 +135,13 @@ body.shoot #panel-box:has(.tkhead) #panel-buttons .pill { min-height: 46px; padd
 .chips button.mine { border-color: #666; }
 .chips button.add { background: none; border: 2px dashed #777; color: #ccc; }
 
+/* TIME NOTE: pink, like a wild track line */
+.tnote { background: #ff5fb8 !important; color: #111 !important; font-weight: 800; letter-spacing: .03em; }
+#sh-note { flex: none; white-space: nowrap; padding: 6px 14px; }
+.day { display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 8px; margin: 10px 0; }
+.day button { font: 700 16px system-ui, sans-serif; color: #eee; background: #444; border: 0; border-radius: 10px; min-height: 64px; cursor: pointer; padding: 6px; }
+.tkrow.note { border-left: 6px solid #ff5fb8; } .tkrow.note span { overflow-wrap: anywhere; }
+
 /* 2-SHOT: a close double line */
 .tk line.two { stroke-width: 3; } .tk line.two.off { stroke-width: 2.6; }
 

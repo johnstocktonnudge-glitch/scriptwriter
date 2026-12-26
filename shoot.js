@@ -18,8 +18,9 @@
      again made with SAME AGAIN (its time is when GOOD or NO GOOD was tapped)
      moved the time was typed in by hand
      who   who the take is on, e.g. ['DOREEN']: the line is solid through their speeches and dashed through everyone else's
-   tc: [{ id, kind, at, tc, take }]  timecode readings: kind start / break / back / end / line, at = clock time, tc = 8 digits,
-         take = the take it was tagged to with the red button (kind line)
+   notes: [{ id, at, note, ed }]  Time Notes: the clock time TIME NOTE was tapped, and what to look for there (door slam, tap running ...)
+   tc: [{ id, kind, at, tc, take }]  timecode readings: kind start / end, at = clock time, tc = 8 digits.
+         Up to Ver38 there were also break / back / line (tagged to a take): those are still read, so older shoots keep their timecode
    fps:  frame rate the timecode runs at (24 unless you change it; fpsSet: you changed it) */
 'use strict';
 // the quick buttons a script starts with, after its character names. Each script keeps its own list: + Add a button, or hold one to remove it
@@ -27,6 +28,7 @@ const NOTE_CHIPS = ['CU', 'MID', 'WIDE', '2-SHOT', 'BAG', 'DRONE', 'POCKET-4', '
   'Boom in shot', 'Sound problem', 'Focus soft', 'Camera problem', 'Line changed', 'Stopped early'];
 const SHOTS = ['CU', 'MID', 'WIDE', '2-SHOT', 'BAG', 'DRONE', 'POCKET-4', 'ESTABLISHING'];   // kept by SAME AGAIN, as the camera has not moved
 const hasChip = (t, c) => (t.note || '').split('; ').includes(c);
+const TC_DAY = ['start', 'end'];                            // the two photos of the day; the other names are for shoots logged before Ver39
 const TC_KINDS = { start: 'Start of day', break: 'Dinner / break', back: 'Back from break', end: 'End of day' };
 const FPS = ['23.976', '24', '25', '29.97', '30', '50'];
 const FPS_DEFAULT = '24';
@@ -39,6 +41,7 @@ let bits = [], hintOn = false;                              // bits: the open li
 const SH = () => {
   const o = P.shoot = P.shoot || { takes: [], tc: [], fps: FPS_DEFAULT };
   if (!o.fpsSet) o.fps = FPS_DEFAULT;
+  o.notes = o.notes || [];
   o.takes.forEach(t => { if (!t.id) t.id = uid(); });     // every take has its own id, so LINK can tell them apart
   return o;
 };
@@ -490,16 +493,15 @@ function takeSheet(t) {
     b.addEventListener('contextmenu', e => e.preventDefault());
   });
   $('tk-fix').onclick = () => { keep(); micOff(); $('panel').hidden = true; fixLine(t); };
-  // the red button: a photo of the timecode, tagged to this take. Once tagged, it shows the numbers and opens them
+  // a take tagged with its own timecode before Ver39 still shows the red button, to check or correct it. New takes do not need one
   const tag = SH().tc.find(x => x.take === t.n), tb = $('tk-tc');
-  tb.lastChild.textContent = !tag ? 'TIMECODE' : tcOk(tag.tc) ? tcShow(tag.tc) : tag.guess ? 'CHECK ' + tcShow(tag.guess) : tag.reading ? 'READING...' : 'TYPE NUMBERS';
+  tb.hidden = !tag; if (!tag) tb.style.display = 'none';
+  tb.lastChild.textContent = !tag ? '' : tcOk(tag.tc) ? tcShow(tag.tc) : tag.guess ? 'CHECK ' + tcShow(tag.guess) : tag.reading ? 'READING...' : 'TYPE NUMBERS';
   tb.classList.toggle('busy', !!(tag && tag.reading && !tag.tc));
   tb.classList.toggle('on', !!tag);
   tb.onclick = () => {
     keep(); micOff();
-    if (tag) { tcEdit(tag, () => takeSheet(t)); return; }
-    if (matchMedia('(pointer: coarse)').matches) tcCamera('line', t.n);              // phone or iPad: straight to the camera
-    else tcAdd('line', Date.now(), null, t.n);                                        // laptop: type the numbers, timed from this click
+    if (tag) tcEdit(tag, () => takeSheet(t));
   };
   micFor(box, $('tk-mic'), $('tk-hint'), keep);
 }
@@ -564,7 +566,26 @@ function takesPanel() {
   document.querySelectorAll('.tkrow[data-n]').forEach(b => b.onclick = () => takeSheet(l.find(t => t.n === +b.dataset.n)));
 }
 
-/* ---------- timecode: one photo each time the kit is switched on gives every line its timecode ---------- */
+/* ---------- TIME NOTE: something to find on the audio later (a wild track, a door slam, a tap running) ----------
+   The time is the moment the button was tapped, and it is saved straight away, even if no words are added. */
+function timeNote() {
+  closeSheets(); micOff();
+  const x = { id: uid(), at: Date.now(), note: '' }; touch(x);
+  SH().notes.push(x); saveNow(); noteSheet(x);
+}
+function noteSheet(x, back) {            // back: where to go afterwards
+  const tc = tcFor(x.at), done = () => { if (back) setTimeout(back, 0); };
+  panel('<div class="tkhead"><h3>Time Note</h3><div class="when"><b>' + esc(clock(x.at, true)) + '</b><small>' + esc(dayOf(x.at)) + '</small></div></div>' +
+    (tc ? '<div class="tctag">Timecode <b>' + esc(tc) + '</b></div>' : '') +
+    '<div class="say"><button id="tk-mic" aria-label="Speak a note" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22M8.5 22h7"/></svg><span>SPEAK</span></button></div>' +
+    '<div id="tk-hint"></div><textarea id="tk-note" rows="3" aria-label="What to look for" placeholder="What is it? e.g. door slam, tap running, oven ping">' + esc(x.note) + '</textarea>',
+    [{ label: 'Delete', cls: 'danger', fn: () => { micOff(); ask('Delete this Time Note?', 'Delete', () => { const s = SH(); s.gone = (s.gone || []).concat([x.id]).slice(-1000); s.notes = s.notes.filter(q => q !== x); saveNow(); done(); }); return false; } },
+     { label: 'Done', cls: 'light', fn: () => { keep(); micOff(); if (!back) toast('Time Note saved, ' + clock(x.at, true)); done(); } }]);
+  const box = $('tk-note'), keep = () => { const v = box.value.replace(/\s+/g, ' ').trim(); if (v !== x.note) { x.note = v; touch(x); saveNow(); } };
+  box.oninput = keep; micFor(box, $('tk-mic'), $('tk-hint'), keep);
+}
+
+/* ---------- timecode: a photo at the start and end of the day lines the phone's clock up with the kit ---------- */
 const tcDigits = s => String(s || '').replace(/\D/g, '').slice(0, 8);
 const tcShow = s => tcDigits(s).replace(/(\d\d)(?=\d)/g, '$1:');
 const nomFps = () => Math.round(+(P ? SH().fps : FPS_DEFAULT));
@@ -628,14 +649,19 @@ async function shrink(file) {
 function tcPanel() {
   closeSheets();
   const s = SH(), l = s.tc.slice().sort((a, b) => a.at - b.at), runs = tcRuns();
-  panel('<h3>Timecode</h3><p>Take a photo of the timecode each time the kit is switched on. You can type the numbers in later.</p>' +
-    '<div class="two">' + Object.keys(TC_KINDS).map(k => '<button data-k="' + k + '">' + TC_KINDS[k] + '</button>').join('') + '</div>' +
-    l.map(x => { const r = runs.find(q => q.list.includes(x)), d = tcDrift(r, x);
+  const all = l.map(x => ({ at: x.at, x })).concat(s.notes.map(q => ({ at: q.at, q }))).sort((a, b) => a.at - b.at);
+  panel('<h3>Timecode</h3><p>Photograph the timecode at the start and end of the day. Tap Time Note for any sound you will need to find later.</p>' +
+    '<div class="day"><button data-k="start">Start of day</button><button class="tnote" id="tc-note">TIME NOTE</button><button data-k="end">End of day</button></div>' +
+    all.map(({ x, q }) => {
+      if (q) return '<button class="tkrow note" data-note="' + esc(q.id) + '"><span>' + esc(q.note || 'No words yet') + '<small>' + esc(dayOf(q.at) + ', ' + clock(q.at, true)) + '</small></span><i>' + esc(tcFor(q.at) || 'Time Note') + '</i></button>';
+      const r = runs.find(q => q.list.includes(x)), d = tcDrift(r, x);
       return '<button class="tkrow" data-id="' + esc(x.id) + '"><span>' + esc(tcName(x)) + '<small>' + esc(dayOf(x.at) + ', ' + clock(x.at, true)) + '</small>' +
         (Math.abs(d) > 2 ? '<small class="warn">' + Math.round(Math.abs(d)) + ' seconds out from the reading before it. Check both, or the kit may have been switched off.</small>' : '') +
         '</span><i>' + (tcOk(x.tc) ? esc(tcShow(x.tc)) : 'Type it in') + '</i></button>'; }).join('') +
     '<label for="tc-fps">Frame rate of the timecode</label><select id="tc-fps">' + FPS.map(f => '<option' + (f === String(s.fps) ? ' selected' : '') + '>' + f + '</option>').join('') + '</select>');
   $('tc-fps').onchange = e => { s.fps = e.target.value; s.fpsSet = true; saveNow(); tcPanel(); };
+  $('tc-note').onclick = timeNote;
+  document.querySelectorAll('#panel-body [data-note]').forEach(b => b.onclick = () => noteSheet(s.notes.find(q => q.id === b.dataset.note), tcPanel));
   document.querySelectorAll('#panel-body [data-k]').forEach(b => b.onclick = () => tcNew(b.dataset.k));
   document.querySelectorAll('#panel-body [data-id]').forEach(b => b.onclick = () => tcEdit(s.tc.find(x => x.id === b.dataset.id), tcPanel));
 }
@@ -717,7 +743,9 @@ function shootCsv() {
   const n = numbers(), m = indexMap(), l = SH().takes.slice().sort((a, b) => a.t - b.t);
   // a cell that starts with = + - @ could be run as a sum by a spreadsheet
   const cell = v => { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   const rows = [['Take', 'Result', 'Date', 'Clock time', 'Timecode', 'Scene', 'Scene heading', 'Speeches', 'Characters', 'Words', 'Note', 'Check', 'On']];
+  const out = [];
   l.forEach((t, k) => {
     const idx = idxOfTake(t, m), sc = idx.length ? sceneOf(idx[0]) : -1, who = [];
     idx.forEach(i => { let c = i; while (c >= 0 && P.blocks[c].t !== 'char') c--; if (/^(char|dial|paren)$/.test(P.blocks[i].t) && c >= 0) { const w = baseName(P.blocks[c].x); if (!who.includes(w)) who.push(w); } });
@@ -726,17 +754,21 @@ function shootCsv() {
     if (t.moved) chk.push('Time typed in by hand');
     const tc = tcFor(t.t); if (!tc) chk.push('No timecode');
     if (!t.r) chk.push('Not marked good or no good');
-    rows.push([num(t), t.r ? RES[t.r] : '', d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), clock(t.t, true), tc,
-      sc >= 0 ? n[sc] : '', sc >= 0 ? P.blocks[sc].x.toUpperCase() : '', speechList(idx).replace(/-/g, ' to '), who.join(', '), t.said, t.note, chk.join('; '), (t.who || []).join(', ')]);
+    out.push([t.t, [num(t), t.r ? RES[t.r] : '', ymd(d), clock(t.t, true), tc,
+      sc >= 0 ? n[sc] : '', sc >= 0 ? P.blocks[sc].x.toUpperCase() : '', speechList(idx).replace(/-/g, ' to '), who.join(', '), t.said, t.note, chk.join('; '), (t.who || []).join(', ')]]);
   });
+  // Time Notes sit in among the takes, in time order, with TIME NOTE in the Take column
+  SH().notes.forEach(q => { const d = new Date(q.at), tc = tcFor(q.at);
+    out.push([q.at, ['TIME NOTE', '', ymd(d), clock(q.at, true), tc, '', '', '', '', '', q.note, [tc ? '' : 'No timecode', q.note ? '' : 'No words'].filter(Boolean).join('; '), '']]); });
+  out.sort((a, b) => a[0] - b[0]).forEach(r => rows.push(r[1]));
   return '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 function logPanel() {
   closeSheets();
-  const k = SH().takes.length; if (!k) { toast('No lines drawn yet.'); return; }
-  const un = SH().tc.filter(x => !tcOk(x.tc)).length, no = SH().takes.filter(t => !tcFor(t.t)).length;
-  panel('<h3>Save the shoot log</h3><p>' + k + (k === 1 ? ' take' : ' takes') + ', with the time, the words and good or no good for each. Send it to your laptop and Claude uses it to find the clips.</p>' +
-    (no ? '<p class="warn">' + no + (no === 1 ? ' take has' : ' takes have') + ' no timecode yet' + (un ? ': ' + un + ' photo' + (un === 1 ? ' still needs its' : 's still need their') + ' numbers typed in' : '') + '. The clock time is saved either way.</p>' : ''),
+  const k = SH().takes.length, tn = SH().notes.length; if (!k && !tn) { toast('Nothing logged yet.'); return; }
+  const un = SH().tc.filter(x => !tcOk(x.tc)).length, no = SH().takes.filter(t => !tcFor(t.t)).length + SH().notes.filter(q => !tcFor(q.at)).length;
+  panel('<h3>Save the shoot log</h3><p>' + k + (k === 1 ? ' take' : ' takes') + (tn ? ' and ' + tn + (tn === 1 ? ' Time Note' : ' Time Notes') : '') + ', with the time, the words and good or no good for each. Send it to your laptop and Claude uses it to find the clips.</p>' +
+    (no ? '<p class="warn">' + no + (no === 1 ? ' entry has' : ' entries have') + ' no timecode yet' + (un ? ': ' + un + ' photo' + (un === 1 ? ' still needs its' : 's still need their') + ' numbers typed in' : '') + '. The clock time is saved either way.</p>' : ''),
     [{ label: 'Close', cls: '' },
      { label: 'Copy as text', cls: '', fn: () => { const t = shootCsv().slice(1); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied'), () => toast('This browser would not copy it. Use Save file.', 3000)); return false; } },
      { label: 'Save file', cls: 'accent', fn: () => { giveFile(fileName(' shoot log.csv'), shootCsv(), 'text/csv'); } }]);
@@ -758,6 +790,7 @@ $('sh-scene').onclick = () => { const box = $('scenes'), h = box.hidden; closeSh
 $('sh-more').onclick = () => { const h = $('shootmenu').hidden; closeSheets(); $('shootmenu').hidden = !h; };
 $('sh-takes').onclick = takesPanel;
 $('sh-tc').onclick = tcPanel;
+press($('sh-note'), timeNote);
 $('sh-log').onclick = logPanel;
 $('sh-size').onclick = () => { ui.size = ((ui.size || 0) + 1) % 3; saveUI(); applySize(); sizeAll(); queueHL(); toast(['Small', 'Medium', 'Large'][ui.size] + ' text'); };
 $('sh-leave').onclick = () => { closeSheets(); leaveShoot(); };
